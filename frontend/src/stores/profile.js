@@ -4,6 +4,7 @@ import { getTrackingApiUrl, getTenantSlug } from '../config'
 import { sendTrackingEvent } from '../utils/tracking'
 import { getUserId } from '../utils/user'
 import { getTrackingSessionId } from '../utils/tracking-id'
+import { fetchBazi, toProfileBazi } from '../utils/bazi'
 
 // 后台管理系统 API 地址（统一从 config.js 读取，支持环境变量覆盖）
 const TRACKING_API_URL = getTrackingApiUrl()
@@ -86,7 +87,7 @@ export const useProfileStore = defineStore('profile', () => {
   }
 
   // 创建新档案
-  function createProfile(profileData) {
+  async function createProfile(profileData) {
     const newProfile = {
       id: 'profile_' + Date.now(),
       name: profileData.name || '新档案',
@@ -96,13 +97,13 @@ export const useProfileStore = defineStore('profile', () => {
       hour: profileData.hour || '', // 时辰
       createdAt: new Date().toISOString(),
       description: profileData.description || '',
-      // 八字信息
-      bazi: {
-        year: '',
-        month: '',
-        day: '',
-        hour: ''
-      }
+      // 八字信息（由后端权威算法排盘后回填）
+      bazi: { year: '', month: '', day: '', hour: '' }
+    }
+    // 后端排盘四柱（失败不阻塞创建）
+    const bazi = await fetchBazi(newProfile)
+    if (bazi) {
+      newProfile.bazi = toProfileBazi(bazi)
     }
     profiles.value.push(newProfile)
     saveProfiles()
@@ -112,15 +113,24 @@ export const useProfileStore = defineStore('profile', () => {
   }
 
   // 更新档案
-  function updateProfile(profileId, data) {
+  async function updateProfile(profileId, data) {
     const index = profiles.value.findIndex(p => p.id === profileId)
     if (index !== -1) {
-      profiles.value[index] = { ...profiles.value[index], ...data }
+      const merged = { ...profiles.value[index], ...data }
+      // 出生信息变化时重新排盘四柱
+      const baziAffected =
+        merged.birthday !== profiles.value[index].birthday ||
+        merged.hour !== profiles.value[index].hour
+      if (baziAffected && merged.birthday) {
+        const bazi = await fetchBazi(merged)
+        merged.bazi = bazi ? toProfileBazi(bazi) : { year: '', month: '', day: '', hour: '' }
+      }
+      profiles.value[index] = merged
       saveProfiles()
-      
+
       // 追踪档案更新
       trackProfile(profiles.value[index], 'update')
-      
+
       // 如果更新的是当前档案，也更新currentProfile
       if (currentProfile.value?.id === profileId) {
         currentProfile.value = profiles.value[index]

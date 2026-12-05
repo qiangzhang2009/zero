@@ -1,7 +1,8 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useProfileStore } from '../stores/profile'
 import { useLanguageStore } from '../i18n'
+import { fetchBazi } from '../utils/bazi'
 
 const emit = defineEmits(['close'])
 const profileStore = useProfileStore()
@@ -62,22 +63,48 @@ const birthdayValue = computed(() => {
   return `${selectedYear.value}-${String(selectedMonth.value).padStart(2, '0')}-${String(selectedDay.value).padStart(2, '0')}`
 })
 
+// 表单内的实时八字预览（由后端权威排盘接口计算）
+const previewBazi = ref(null)
+const previewLoading = ref(false)
+
+async function refreshPreviewBazi() {
+  if (!birthdayValue.value) {
+    previewBazi.value = null
+    return
+  }
+  previewLoading.value = true
+  const bazi = await fetchBazi({
+    birthday: birthdayValue.value,
+    hour: formData.value.hour,
+    gender: formData.value.gender,
+    name: formData.value.name
+  })
+  previewBazi.value = bazi
+  previewLoading.value = false
+}
+
+// 出生日期或时辰变化时重新排盘
+watch(
+  () => [birthdayValue.value, formData.value.hour],
+  () => { refreshPreviewBazi() }
+)
+
 // 创建档案
-function createProfile() {
+async function createProfile() {
   if (!formData.value.name) return
-  
-  profileStore.createProfile({
+
+  await profileStore.createProfile({
     ...formData.value,
     birthday: birthdayValue.value,
     avatar: formAvatar.value
   })
-  
+
   // 选择新创建的档案
   const profiles = profileStore.profiles
   if (profiles.length > 0) {
     profileStore.selectProfile(profiles[profiles.length - 1].id)
   }
-  
+
   showCreateForm.value = false
   resetForm()
 }
@@ -110,15 +137,15 @@ function startEdit(profile) {
 }
 
 // 保存编辑
-function saveEdit() {
+async function saveEdit() {
   if (!formData.value.name || !editingProfile.value) return
-  
-  profileStore.updateProfile(editingProfile.value, {
+
+  await profileStore.updateProfile(editingProfile.value, {
     ...formData.value,
     birthday: birthdayValue.value,
     avatar: formAvatar.value
   })
-  
+
   cancelEdit()
 }
 
@@ -197,6 +224,10 @@ function goBack() {
           <div class="profile-info">
             <span class="profile-name">{{ profile.name }}</span>
             <span class="profile-desc" v-if="profile.birthday">{{ profile.birthday }}</span>
+            <span class="profile-bazi" v-if="profile.bazi && profile.bazi.year">
+              {{ profile.bazi.year }} {{ profile.bazi.month }} {{ profile.bazi.day }}<template v-if="profile.bazi.hour"> {{ profile.bazi.hour }}</template>
+              <span class="bazi-zodiac" v-if="profile.bazi.zodiac">· {{ profile.bazi.zodiac }}</span>
+            </span>
           </div>
           <button 
             class="edit-btn" 
@@ -299,6 +330,39 @@ function goBack() {
               >
                 👩 女
               </button>
+            </div>
+          </div>
+
+          <!-- 八字预览：由后端按节气与时辰精确排盘 -->
+          <div class="bazi-preview" v-if="previewLoading">
+            <span class="bazi-preview-loading">排盘中…</span>
+          </div>
+          <div class="bazi-preview" v-else-if="previewBazi">
+            <div class="bazi-preview-header">
+              <span class="bazi-preview-title">八字命盘</span>
+              <span class="bazi-preview-zodiac">{{ previewBazi.zodiac }}</span>
+            </div>
+            <div class="bazi-pillars">
+              <div class="bazi-pillar">
+                <span class="bazi-pillar-label">年</span>
+                <span class="bazi-pillar-value">{{ previewBazi.pillars.year.ganzhi }}</span>
+              </div>
+              <div class="bazi-pillar">
+                <span class="bazi-pillar-label">月</span>
+                <span class="bazi-pillar-value">{{ previewBazi.pillars.month.ganzhi }}</span>
+              </div>
+              <div class="bazi-pillar">
+                <span class="bazi-pillar-label">日</span>
+                <span class="bazi-pillar-value">{{ previewBazi.pillars.day.ganzhi }}</span>
+              </div>
+              <div class="bazi-pillar" :class="{ unknown: !previewBazi.pillars.hour }">
+                <span class="bazi-pillar-label">时</span>
+                <span class="bazi-pillar-value">{{ previewBazi.pillars.hour ? previewBazi.pillars.hour.ganzhi : '—' }}</span>
+              </div>
+            </div>
+            <div class="bazi-preview-meta">
+              <span>日主 {{ previewBazi.dayMaster }}（{{ previewBazi.dayMasterWuxing }}）</span>
+              <span>{{ Object.entries(previewBazi.wuxing).map(([k, v]) => k + v).join(' ') }}</span>
             </div>
           </div>
         </div>
@@ -420,6 +484,17 @@ function goBack() {
 .profile-desc {
   font-size: 12px;
   color: rgba(255, 255, 255, 0.5);
+}
+
+.profile-bazi {
+  font-size: 12px;
+  color: #fbbf24;
+  letter-spacing: 0.02em;
+  margin-top: 2px;
+}
+
+.bazi-zodiac {
+  color: rgba(255, 255, 255, 0.45);
 }
 
 .edit-btn,
@@ -584,6 +659,86 @@ function goBack() {
 .gender-btn.selected {
   background: rgba(251, 191, 36, 0.2);
   border-color: #fbbf24;
+}
+
+/* 八字预览 */
+.bazi-preview {
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.1), rgba(20, 20, 51, 0.5));
+  border: 1px solid rgba(251, 191, 36, 0.25);
+  border-radius: 12px;
+  padding: 14px;
+  margin-bottom: 16px;
+}
+
+.bazi-preview-loading {
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 13px;
+  text-align: center;
+  display: block;
+  padding: 6px 0;
+}
+
+.bazi-preview-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.bazi-preview-title {
+  color: #fbbf24;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+}
+
+.bazi-preview-zodiac {
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 13px;
+}
+
+.bazi-pillars {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.bazi-pillar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 4px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 8px;
+}
+
+.bazi-pillar.unknown {
+  opacity: 0.45;
+}
+
+.bazi-pillar-label {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.bazi-pillar-value {
+  font-size: 17px;
+  font-weight: 600;
+  color: #fff;
+  letter-spacing: 0.02em;
+}
+
+.bazi-preview-meta {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.6);
 }
 
 .form-actions {

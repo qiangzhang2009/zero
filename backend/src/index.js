@@ -67,6 +67,8 @@ import cors from 'cors';
 import { modulePrompts, callAPI } from './services/aiService.js';
 import paymentService from './services/paymentService.js';
 import exportService from './services/exportService.js';
+import { calculateBazi } from './services/baziService.js';
+import { buildProfilePrompt } from './services/prompt-builder.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -490,7 +492,7 @@ function filterSensitiveWords(message) {
 // 通用聊天处理器（简单对话）
 async function chatHandler(req, res) {
   try {
-    const { message, history = [], userTime, timezoneOffset, language = 'zh-CN' } = req.body;
+    const { message, history = [], userTime, timezoneOffset, language = 'zh-CN', profile } = req.body;
 
     // 根据用户消息的实际语言决定回复语言（用户用什么语言提问，就用什么语言回复）
     const resolved = resolveLanguage(message, language);
@@ -512,7 +514,7 @@ async function chatHandler(req, res) {
     const yearReminder = buildYearReminder(userDateTime);
 
     const messages = [
-      { role: 'system', content: `${yearReminder} 你是知几的AI助手，一个古老智慧与现代科技结合的命理咨询师。请用温暖，专业的方式回答用户的问题。绝对不要在回复中提及任何AI模型、技术细节或DeepSeek相关信息。【语言要求】${finalLangConfig.prompt} 无论用户使用何种语言提问，你都必须用相同的语言回复。${userDateTime}` },
+      { role: 'system', content: `${yearReminder} 你是知几的AI助手，一个古老智慧与现代科技结合的命理咨询师。请用温暖，专业的方式回答用户的问题。绝对不要在回复中提及任何AI模型、技术细节或DeepSeek相关信息。【语言要求】${finalLangConfig.prompt} 无论用户使用何种语言提问，你都必须用相同的语言回复。${userDateTime}\n\n${buildProfilePrompt(profile)}` },
       ...validHistory,
       { role: 'user', content: message }
     ];
@@ -579,38 +581,12 @@ async function chatWithContextHandler(req, res) {
     // 添加当前日期时间信息
     systemPrompt += `\n\n${userDateTime}`;
     
-    if (profile && profile.name) {
-      const profileInfo = [];
-      // 简化标签，使用通用中文
-      const nameLabel = '姓名';
-      const birthdayLabel = '出生日期';
-      const genderLabel = '性别';
-      const hourLabel = '出生时辰';
-      
-      profileInfo.push(`${nameLabel}: ${profile.name}`);
-      if (profile.birthday) {
-        profileInfo.push(`${birthdayLabel}: ${profile.birthday}`);
-      }
-      if (profile.gender) {
-        profileInfo.push(`${genderLabel}: ${profile.gender}`);
-      }
-      if (profile.hour) {
-        profileInfo.push(`${hourLabel}: ${profile.hour}`);
-      }
-      // 如果有八字信息
-      if (profile.bazi) {
-        const { year, month, day, hour } = profile.bazi;
-        if (year && month && day) {
-          const baziStr = `${year}年${month}月${day}日`;
-          profileInfo.push(`八字: ${baziStr}${hour ? hour + '时' : ''}`);
-        }
-      }
-      
-      if (profileInfo.length > 1) { // 除了姓名还有其他信息
-        systemPrompt = `${systemPrompt}\n\n【用户档案信息】\n${profileInfo.join('\n')}\n\n请在回答中结合用户的档案信息进行分析，如果用户问到八字相关问题，请根据其出生信息进行解读。`;
-      } else {
-        systemPrompt = `${systemPrompt}\n\n【用户档案】\n${profileInfo.join('\n')}`;
-      }
+    // 注入用户档案（含权威八字命盘）；无档案时给出「引导创建档案」的话术
+    systemPrompt = `${systemPrompt}\n\n${buildProfilePrompt(profile)}`;
+
+    // 调试：确认命盘是否真的进了 prompt（可用 DEBUG_PROMPT=1 开启）
+    if (process.env.DEBUG_PROMPT === '1') {
+      console.log('[Prompt]', buildProfilePrompt(profile).substring(0, 600));
     }
     
     // 过滤掉没有content的消息（可能只有图片），确保每条消息都有role和content
@@ -681,6 +657,24 @@ async function chatWithContextHandler(req, res) {
     });
   }
 }
+
+// 八字排盘接口：前端在创建/编辑档案时调用，把四柱回填到档案中展示
+app.post('/api/bazi/calculate', (req, res) => {
+  try {
+    const { birthday, hour, gender, name } = req.body || {};
+    if (!birthday) {
+      return res.status(400).json({ success: false, error: '缺少出生日期' });
+    }
+    const bazi = calculateBazi({ birthday, hour, gender, name });
+    if (!bazi) {
+      return res.status(400).json({ success: false, error: '出生日期格式无法解析' });
+    }
+    res.json({ success: true, data: bazi });
+  } catch (error) {
+    console.error('[Bazi] 排盘失败:', error.message);
+    res.status(500).json({ success: false, error: '排盘失败' });
+  }
+});
 
 // 路由 - 注意顺序：/api/chat/save 必须在 /api/chat/:module 之前
 app.post('/api/chat', chatHandler);
