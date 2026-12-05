@@ -66,12 +66,16 @@ const birthdayValue = computed(() => {
 // 表单内的实时八字预览（由后端权威排盘接口计算）
 const previewBazi = ref(null)
 const previewLoading = ref(false)
+// 请求序号：快速连续修改日期时可能有多个请求并发，
+// 只有最后一次请求的响应才允许写入，避免旧响应覆盖新结果。
+let previewSeq = 0
 
 async function refreshPreviewBazi() {
   if (!birthdayValue.value) {
     previewBazi.value = null
     return
   }
+  const seq = ++previewSeq
   previewLoading.value = true
   const bazi = await fetchBazi({
     birthday: birthdayValue.value,
@@ -79,6 +83,8 @@ async function refreshPreviewBazi() {
     gender: formData.value.gender,
     name: formData.value.name
   })
+  // 已有更新的请求发出，丢弃本次结果
+  if (seq !== previewSeq) return
   previewBazi.value = bazi
   previewLoading.value = false
 }
@@ -134,6 +140,8 @@ function startEdit(profile) {
     selectedMonth.value = 1
     selectedDay.value = 1
   }
+  // 编辑已有档案时立即排盘预览
+  refreshPreviewBazi()
 }
 
 // 保存编辑
@@ -199,6 +207,13 @@ function goBack() {
     showCreateForm.value = false
   }
 }
+
+// 打开新建档案表单：重置表单并立即排盘预览
+function openCreateForm() {
+  resetForm()
+  showCreateForm.value = true
+  refreshPreviewBazi()
+}
 </script>
 
 <template>
@@ -246,7 +261,7 @@ function goBack() {
         </div>
         
         <!-- 创建新档案按钮 -->
-        <button class="create-btn" @click="showCreateForm = true">
+        <button class="create-btn" @click="openCreateForm">
           <span class="plus-icon">+</span>
           <span>{{ languageStore.t('profile.createProfile') }}</span>
         </button>
