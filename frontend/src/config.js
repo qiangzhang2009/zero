@@ -6,9 +6,10 @@
 // 动态读取环境变量（每次调用都读取最新值）
 function getApiUrl() {
   const envUrl = import.meta.env.VITE_API_URL
-  // 开发环境使用 localhost
+  // 开发环境：走 Vite 代理（相对路径），由 vite.config.js 的 target 决定后端端口。
+  // 直接写绝对地址会绕过代理，导致后端端口变更时出现 ERR_CONNECTION_REFUSED。
   if (import.meta.env.DEV) {
-    return envUrl || 'http://localhost:3000/api'
+    return '/api'
   }
   // 生产环境：优先用环境变量，否则用生产环境默认后端
   if (!envUrl) {
@@ -19,6 +20,11 @@ function getApiUrl() {
 }
 
 function getTrackingApiUrl() {
+  // 开发环境不向第三方追踪服务上报：目标服务只允许生产域名，
+  // 本地请求会被 CORS 拦截并污染控制台。
+  if (import.meta.env.DEV) {
+    return ''
+  }
   return import.meta.env.VITE_TRACKING_API_URL || 'https://websites-admin.zxqconsulting.com/api/tracking'
 }
 

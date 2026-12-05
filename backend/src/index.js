@@ -66,6 +66,7 @@ import express from 'express';
 import cors from 'cors';
 import { modulePrompts, callAPI } from './services/aiService.js';
 import paymentService from './services/paymentService.js';
+import exportService from './services/exportService.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -88,38 +89,77 @@ const currentTimeString = `${currentHour.toString().padStart(2, '0')}:${currentM
 const currentDateTimeInfo = `当前日期：${currentYear}年${currentMonth}月${currentDay}日，时间：${currentTimeString}。请注意，现在是${currentYear}年，不是其他年份。在回答与时间相关的问题时（如运势、命运、吉日选择等），请务必以这个日期为基础进行计算和回答。`;
 
 // 辅助函数：获取用户时间信息
-function getUserDateTime(userTime) {
+// userTime: 浏览器传来的本地时间字符串（形如 "2026-12-05T20:00:00.000"）
+// timezoneOffset: 浏览器时区偏移（分钟），如 UTC+8 为 -480
+// 目的：把用户「本地墙上时间」按用户所在时区解释，而不是按服务器时区，
+// 否则不同时区的用户会得到相差一天的错误日期。
+function getUserDateTime(userTime, timezoneOffset) {
   let date;
+  let tzOffset = timezoneOffset;
+
+  if (typeof tzOffset === 'string') {
+    const parsed = parseInt(tzOffset, 10);
+    tzOffset = Number.isNaN(parsed) ? undefined : parsed;
+  }
+  if (typeof tzOffset !== 'number' || !Number.isFinite(tzOffset)) {
+    tzOffset = undefined;
+  }
+
   if (userTime) {
-    // 使用用户传来的时间
-    try {
-      date = new Date(userTime);
-      if (isNaN(date.getTime())) {
+    // 浏览器提供的本地时间字符串（无时区后缀），需要按用户时区重新解释
+    const localMatch = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/.exec(userTime);
+
+    if (localMatch && tzOffset !== undefined) {
+      const [, y, mo, d, h, mi, s] = localMatch;
+      // Date.UTC 得到 UTC 时刻，再减去偏移得到用户本地墙上时间对应的 UTC 值
+      const utcMs = Date.UTC(+y, +mo - 1, +d, +h, +mi, +(s || 0)) - tzOffset * 60000;
+      date = new Date(utcMs);
+    } else {
+      // 兜底：按 ISO / 服务器时间处理
+      try {
+        date = new Date(userTime);
+        if (isNaN(date.getTime())) {
+          date = new Date();
+        }
+      } catch (e) {
         date = new Date();
       }
-    } catch (e) {
-      date = new Date();
     }
   } else {
     date = new Date();
   }
-  
-  const year = date.getFullYear();
-  const month = date.getMonth() + 1;
-  const day = date.getDate();
-  const hour = date.getHours();
-  const minute = date.getMinutes();
+
+  // 统一按「用户本地时间」读取各字段
+  const displayDate = tzOffset !== undefined
+    ? new Date(date.getTime() + tzOffset * 60000)
+    : date;
+
+  const year = displayDate.getUTCFullYear();
+  const month = displayDate.getUTCMonth() + 1;
+  const day = displayDate.getUTCDate();
+  const hour = displayDate.getUTCHours();
+  const minute = displayDate.getUTCMinutes();
   const timeString = `${hour.toString().padStart(2, '0')}:${minute.toString().padStart(2, '0')}`;
-  const timezoneOffset = -date.getTimezoneOffset();
-  const timezoneHours = Math.floor(Math.abs(timezoneOffset) / 60);
-  const timezoneMinutes = Math.abs(timezoneOffset) % 60;
-  const timezoneStr = `${timezoneOffset >= 0 ? '+' : '-'}${timezoneHours.toString().padStart(2, '0')}:${timezoneMinutes.toString().padStart(2, '0')}`;
-  
-  const result = `当前日期：${year}年${month}月${day}日，时间：${timeString}（用户本地时间，时区UTC${timezoneStr}）。请注意，现在是${year}年（2026年），不是2024年或其他年份。在回答与时间相关的问题时（如运势、命运、吉日选择等），请务必以这个日期为基础进行计算和回答，绝对不要使用2024年或更早的年份。`;
-  
-  console.log(`[${VERSION}] Final result:`, result);
-  
+
+  const timezoneHours = Math.floor(Math.abs(tzOffset ?? -date.getTimezoneOffset()) / 60);
+  const timezoneMinutes = Math.abs(tzOffset ?? -date.getTimezoneOffset()) % 60;
+  // getTimezoneOffset() 的语义是「UTC - 本地」，与展示用的「本地相对 UTC 的偏移」符号相反，
+  // 因此这里取反：纽约 UTC-5 的 getTimezoneOffset() 返回 300，应展示为 UTC-05:00。
+  const displayOffset = -(tzOffset ?? -date.getTimezoneOffset());
+  const sign = displayOffset >= 0 ? '+' : '-';
+  const timezoneStr = `${sign}${timezoneHours.toString().padStart(2, '0')}:${timezoneMinutes.toString().padStart(2, '0')}`;
+
+  // 注意：年份由运行时的真实日期推导，不要硬编码，避免跨年后 AI 一直用旧年份
+  const result = `当前日期：${year}年${month}月${day}日，时间：${timeString}（用户本地时间，时区UTC${timezoneStr}）。请注意，现在是${year}年。在回答与时间相关的问题时（如运势、命运、吉日选择等），请务必以这个日期为基础进行计算和回答，不要使用其他年份。`;
+
   return result;
+}
+
+// 构建年份提醒 - 从用户日期信息中提取年份，避免硬编码导致跨年失效
+function buildYearReminder(userDateTime) {
+  const match = /当前日期：(\d{4})年/.exec(userDateTime || '');
+  const year = match ? match[1] : String(new Date().getFullYear());
+  return `【紧急重要-必须严格遵守】现在是${year}年！回答中任何关于运势、命运、流年、大运、吉日、财运、事业等与时间相关的预测，必须使用${year}年！绝对不能使用其他年份！如果你的训练数据包含过去的预测，那是过时的，必须忽略！`;
 }
 
 // 辅助函数：获取用户平台信息
@@ -128,6 +168,28 @@ function getPlatformInfo(userAgent) {
   if (userAgent.includes('Mobile') || userAgent.includes('Android')) return 'mobile';
   if (userAgent.includes('iPad') || userAgent.includes('Tablet')) return 'tablet';
   return 'desktop';
+}
+
+// 辅助函数：CSV 字段转义
+// 防止用户输入中的逗号/引号/换行破坏表格结构，也防止公式注入（= + - @ 开头）
+function escapeCsvField(value) {
+  if (value === null || value === undefined) return '';
+  let str = String(value);
+  // 防止 Excel/Sheets 公式注入
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = "'" + str;
+  }
+  if (/[",\n\r]/.test(str)) {
+    return '"' + str.replace(/"/g, '""') + '"';
+  }
+  return str;
+}
+
+// 辅助函数：构建 CSV 文本
+function buildCsv(header, rows) {
+  const headerLine = header.map(escapeCsvField).join(',');
+  const bodyLines = rows.map(row => row.map(escapeCsvField).join(',')).join('\n');
+  return headerLine + '\n' + bodyLines;
 }
 
 // 聊天记录存储文件路径
@@ -146,8 +208,14 @@ if (!ADMIN_PASSWORD) {
 // 用户档案存储文件路径
 const USER_PROFILES_FILE = path.join(process.cwd(), 'user_profiles.json');
 
-// 会员配置存储文件路径  
-const MEMBERSHIPS_FILE = path.join(process.cwd(), 'memberships.json');
+// 会员配置存储文件路径
+// 与 paymentService.js 保持一致（data/memberships.json），避免两套数据源互相覆盖
+const DATA_DIR = path.join(process.cwd(), 'data');
+const MEMBERSHIPS_FILE = path.join(DATA_DIR, 'memberships.json');
+// 确保数据目录存在（首次部署 / 清理脚本后可能被删除）
+if (!fs.existsSync(DATA_DIR)) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+}
 
 // 读取用户档案
 function loadUserProfiles() {
@@ -251,7 +319,8 @@ const LANGUAGE_MAP = {
   'de': { name: 'Deutsch', prompt: 'Bitte auf Deutsch antworten' },
   'pt': { name: 'Português', prompt: 'Responda em português' },
   'ar': { name: 'العربية', prompt: 'الرجاء الرد بالعربية' },
-  'id': { name: 'Bahasa Indonesia', prompt: 'Harap ответить dalam Bahasa Indonesia' }
+  'id': { name: 'Bahasa Indonesia', prompt: 'Harap menjawab dalam Bahasa Indonesia' },
+  'ms': { name: 'Bahasa Melayu', prompt: 'Sila jawab dalam Bahasa Melayu' }
 };
 
 // 根据用户消息和选择器语言，计算最终回复语言与提示词
@@ -297,33 +366,73 @@ let chatHistoryStore = loadChatHistory();
 // 管理员认证中间件
 // ===========================================
 
+// 提取管理员密钥
+// 优先使用请求头（X-Admin-Key），避免密码出现在 URL 中泄露到日志/浏览器历史/Referer
+function getAdminKey(req) {
+  return req.headers['x-admin-key'] ||
+    req.query.adminKey ||
+    (req.body && req.body.adminKey) ||
+    ''
+}
+
 // 验证管理员请求的中间件
 function requireAdmin(req, res, next) {
   // 检查密码是否已配置
   if (!ADMIN_PASSWORD) {
     console.error('管理员 API 访问被拒绝: ADMIN_PASSWORD 未配置');
-    return res.status(503).json({ 
-      success: false, 
-      error: { message: '管理员功能暂不可用', type: 'SERVER_ERROR' } 
+    return res.status(503).json({
+      success: false,
+      error: { message: '管理员功能暂不可用', type: 'SERVER_ERROR' }
     });
   }
-  
-  const adminKey = req.query.adminKey || req.headers['x-admin-key'] || (req.body && req.body.adminKey);
-  
+
+  const adminKey = getAdminKey(req);
+
   if (!adminKey || adminKey !== ADMIN_PASSWORD) {
-    return res.status(401).json({ 
-      success: false, 
-      error: { message: '未授权', type: 'AUTH_ERROR' } 
+    return res.status(401).json({
+      success: false,
+      error: { message: '未授权', type: 'AUTH_ERROR' }
     });
   }
-  
+
   next();
 }
 
 // 中间件
+// CORS 白名单：生产域名固定 + 本地开发端口 + 环境变量追加
+const ALLOWED_ORIGINS = [
+  'https://zero.zxqconsulting.com',
+  'https://zhi.ji',
+  'https://www.zhi.ji',
+  'https://zhi-ji.zxqconsulting.com',
+  // 本地开发（Vite 5173 / 后端 3003 / 备用 3000）
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+  'http://localhost:3003',
+  'http://127.0.0.1:3003',
+  // 追加自定义来源（逗号分隔）
+  ...(process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map(o => o.trim())
+    .filter(Boolean)
+];
+
 app.use(cors({
-  origin: ['https://zero.zxqconsulting.com', 'https://zhi.ji', 'https://www.zhi.ji', 'https://zhi-ji.zxqconsulting.com', 'http://localhost:3003'],
-  credentials: true
+  origin: (origin, callback) => {
+    // 允许无 Origin 的请求（curl / 同源 / 服务端调用）
+    if (!origin) return callback(null, true);
+    if (ALLOWED_ORIGINS.includes(origin)) {
+      // 回显具体来源，配合 credentials 使用
+      return callback(null, origin);
+    }
+    console.warn(`[CORS] 拒绝来源: ${origin}`);
+    return callback(new Error(`CORS blocked origin: ${origin}`));
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-key']
 }));
 app.use(express.json({ limit: '50mb' })); // 增加限制以支持图片
 
@@ -381,60 +490,44 @@ function filterSensitiveWords(message) {
 // 通用聊天处理器（简单对话）
 async function chatHandler(req, res) {
   try {
-    const { message, history = [], userTime, language = 'zh-CN' } = req.body;
+    const { message, history = [], userTime, timezoneOffset, language = 'zh-CN' } = req.body;
 
     // 根据用户消息的实际语言决定回复语言（用户用什么语言提问，就用什么语言回复）
     const resolved = resolveLanguage(message, language);
     const finalLangConfig = resolved.config;
 
-    // 获取用户时间或使用服务器时间
-    const userDateTime = getUserDateTime(userTime);
+    // 获取用户时间或使用服务器时间（按用户时区解释）
+    const userDateTime = getUserDateTime(userTime, timezoneOffset);
     
     // 过滤掉没有content的消息（可能只有图片），确保每条消息都有role和content
     // 同时也过滤掉content是数组的消息（多模态消息）
-    const validHistory = history.filter(msg => 
-      msg && msg.role && 
-      msg.content && 
-      typeof msg.content === 'string' && 
+    const validHistory = history.filter(msg =>
+      msg && msg.role &&
+      msg.content &&
+      typeof msg.content === 'string' &&
       msg.content.trim().length > 0
     );
-    
-    // 详细日志：打印每条消息的结构
-    console.log('[DEBUG] ===== CHAT HANDLER START =====');
-    console.log('[DEBUG] userTime:', userTime);
-    console.log('[DEBUG] history count:', history.length);
-    if (history.length > 0) {
-      console.log('[DEBUG] First history item keys:', Object.keys(history[0]));
-      console.log('[DEBUG] First history item:', JSON.stringify(history[0]).substring(0, 200));
-    }
-    console.log('[DEBUG] After filter validHistory count:', validHistory.length);
-    
-    // 重要年份提醒 - 使用更强烈的措辞
-    const yearReminder = '【紧急重要-必须严格遵守】现在是2026年！回答中任何关于运势、命运、流年、大运、吉日、财运、事业等与时间相关的预测，必须使用2026年！绝对不能使用2024年、2025年或其他任何年份！如果你的训练数据包含过去的预测，那是过时的，必须忽略！';
-    
-    console.log('[YEAR DEBUG] yearReminder:', yearReminder);
-    console.log('[YEAR DEBUG] userDateTime:', userDateTime);
-    
+
+    // 重要年份提醒 - 年份由服务器真实日期推导
+    const yearReminder = buildYearReminder(userDateTime);
+
     const messages = [
       { role: 'system', content: `${yearReminder} 你是知几的AI助手，一个古老智慧与现代科技结合的命理咨询师。请用温暖，专业的方式回答用户的问题。绝对不要在回复中提及任何AI模型、技术细节或DeepSeek相关信息。【语言要求】${finalLangConfig.prompt} 无论用户使用何种语言提问，你都必须用相同的语言回复。${userDateTime}` },
       ...validHistory,
       { role: 'user', content: message }
     ];
-    
-    console.log('[DEBUG] Final messages:', messages.length);
-    console.log('[DEBUG] messages[0]:', messages[0]?.role, messages[0]?.content?.substring(0, 50));
-    console.log('[DEBUG] messages[1]:', messages[1]?.role, 'has content:', !!messages[1]?.content);
-    console.log('[DEBUG] ===== CHAT HANDLER END =====');
-    
+
     let response;
     try {
-      response = await callAPI(messages, false, { language: finalLangConfig.code || language, module: 'default' });
+      response = await callAPI(messages, false, { language, module: 'default' });
     } catch (apiError) {
-      console.error('[DEBUG] API call failed:', apiError.message);
-      console.error('[DEBUG] API error response:', JSON.stringify(apiError.response?.data || {}).substring(0, 500));
+      console.error('[Chat] AI 调用失败:', apiError.message);
       return res.status(500).json({
         success: false,
-        error: 'API call failed: ' + apiError.message
+        error: {
+          message: 'AI 服务暂时不可用，请稍后再试',
+          type: 'SERVER_ERROR'
+        }
       });
     }
     
@@ -460,22 +553,22 @@ async function chatHandler(req, res) {
 async function chatWithContextHandler(req, res) {
   try {
     const { module } = req.params;
-    const { message, history = [], image, profile, userTime, language = 'zh-CN' } = req.body;
+    const { message, history = [], image, profile, userTime, timezoneOffset, language = 'zh-CN' } = req.body;
 
     // 根据用户消息的实际语言决定回复语言（用户用什么语言提问，就用什么语言回复）
     const resolved = resolveLanguage(message, language);
     const finalLangConfig = resolved.config;
 
-    // 获取用户时间信息
-    const userDateTime = getUserDateTime(userTime);
+    // 获取用户时间信息（按用户时区解释）
+    const userDateTime = getUserDateTime(userTime, timezoneOffset);
     
     const moduleConfig = modulePrompts[module] || {
       name: '知几',
       systemPrompt: `你是知几的AI助手，一个古老智慧与现代科技结合的命理咨询师。请用温暖、专业的方式回答用户的问题。请使用与用户提问相同的语言进行回复。绝对不要在回复中提及任何AI模型、技术细节或DeepSeek相关信息。`
     };
     
-    // 重要年份提醒 - 使用更强烈的措辞
-    const yearReminder = '【紧急重要-必须严格遵守】现在是2026年！回答中任何关于运势、命运、流年、大运、吉日、财运、事业等与时间相关的预测，必须使用2026年！绝对不能使用2024年、2025年或其他任何年份！如果你的训练数据包含过去的预测，那是过时的，必须忽略！';
+    // 重要年份提醒 - 年份由服务器真实日期推导
+    const yearReminder = buildYearReminder(userDateTime);
     
     // 直接使用系统提示，让AI用用户选择的语言回复
     let systemPrompt = yearReminder + '\n\n' + moduleConfig.systemPrompt;
@@ -521,35 +614,25 @@ async function chatWithContextHandler(req, res) {
     }
     
     // 过滤掉没有content的消息（可能只有图片），确保每条消息都有role和content
-    const validHistory = history.filter(msg => 
-      msg && msg.role && 
-      msg.content && 
-      typeof msg.content === 'string' && 
+    const validHistory = history.filter(msg =>
+      msg && msg.role &&
+      msg.content &&
+      typeof msg.content === 'string' &&
       msg.content.trim().length > 0
     );
-    
-    // 详细日志
-    console.log('[DEBUG] ===== CHAT WITH CONTEXT HANDLER =====');
-    console.log('[DEBUG] module:', module);
-    console.log('[DEBUG] history count:', history.length, 'validHistory:', validHistory.length);
-    if (history.length > 0) {
-      console.log('[DEBUG] First history item keys:', Object.keys(history[0]));
-    }
-    
+
     // 构建消息列表
     const messages = [
       { role: 'system', content: systemPrompt },
       ...validHistory
     ];
 
-    console.log('[DEBUG] Final messages:', messages.length);
-
     let response;
-    
+
     // 如果有图片，构建多模态消息
     if (image) {
       try {
-        // 尝试发送带图片的消息
+        // 尝试发送带图片的消息（callAPI 内部会在视觉模型不可用时自动降级为纯文本）
         messages.push({
           role: 'user',
           content: [
@@ -557,16 +640,17 @@ async function chatWithContextHandler(req, res) {
             { type: 'image_url', image_url: { url: image } }
           ]
         });
-        response = await callAPI(messages, false, { language: finalLangConfig.code || language, module });
+        response = await callAPI(messages, false, { language, module });
       } catch (imgError) {
-        // 如果图片发送失败，尝试只用文字
+        // 彻底失败时降级为纯文字（保留用户原始问题）
         console.log('图片识别暂不可用，使用文字模式:', imgError.message);
+        messages.pop();
         messages.push({ role: 'user', content: message });
-        response = await callAPI(messages, false, { language: finalLangConfig.code || language, module });
+        response = await callAPI(messages, false, { language, module });
       }
     } else {
       messages.push({ role: 'user', content: message });
-      response = await callAPI(messages, false, { language: finalLangConfig.code || language, module });
+      response = await callAPI(messages, false, { language, module });
     }
     
     // 过滤回复中的敏感词
@@ -607,27 +691,26 @@ app.post('/api/chat/save', (req, res) => {
     console.log('[DEBUG] /api/chat/save called');
     console.log('[DEBUG] module:', module);
     console.log('[DEBUG] messages count:', messages?.length);
-    console.log('[DEBUG] first message keys:', messages?.[0] ? Object.keys(messages[0]) : 'none');
-    
+
     if (!module || !messages) {
-      console.log('[DEBUG] Missing required parameters');
       return res.status(400).json({
         success: false,
         error: '缺少必要参数'
       });
     }
-    
+
     // 创建聊天记录对象 - 过滤掉没有content的消息，确保content是字符串
-    console.log('[DEBUG] messages[0] sample:', JSON.stringify(messages?.[0]).substring(0, 200));
-    
+    // 多模态消息（content 为数组）取其中的文本部分，图片本身不入库
     const validMessages = messages.filter(msg => {
-      const isValid = msg && msg.role && msg.content && typeof msg.content === 'string';
-      if (!isValid && msg) {
-        console.log('[DEBUG] Filtered out invalid msg:', JSON.stringify(msg).substring(0, 100));
-      }
-      return isValid;
-    });
-    console.log('[DEBUG] valid messages count:', validMessages.length);
+      return msg && msg.role && msg.content &&
+        (typeof msg.content === 'string' || Array.isArray(msg.content));
+    }).map(msg => ({
+      role: msg.role,
+      content: typeof msg.content === 'string'
+        ? msg.content
+        : (msg.content.find(p => p.type === 'text')?.text || ''),
+      timestamp: msg.timestamp
+    })).filter(msg => msg.content.trim().length > 0);
     
     const chatRecord = {
       id: `chat_${Date.now()}`,
@@ -656,11 +739,7 @@ app.post('/api/chat/save', (req, res) => {
         firstMessage: messages[0]?.content?.substring(0, 100) || null,
         isReturningUser: !!userProfilesStore[userId || 'anonymous']
       },
-      messages: validMessages.map(msg => ({
-        role: msg.role,
-        content: msg.content,
-        timestamp: msg.timestamp
-      })),
+      messages: validMessages,
       createdAt: new Date().toISOString(),
       // 商业化相关
       isPremium: membershipsStore[userId]?.active || false,
@@ -773,7 +852,7 @@ app.get('/api/chat/history', (req, res) => {
 // 管理员获取完整聊天记录详情
 app.get('/api/admin/chat/:id', (req, res) => {
   try {
-    const { adminKey } = req.query;
+    const adminKey = getAdminKey(req);
     const { id } = req.params;
     
     if (adminKey !== ADMIN_PASSWORD) {
@@ -809,24 +888,38 @@ app.get('/api/chat/:id', (req, res) => {
   try {
     const { id } = req.params;
     const { userId } = req.query;
-    
+    const adminKey = getAdminKey(req);
+
     const record = chatHistoryStore.find(r => r.id === id);
-    
+
     if (!record) {
       return res.status(404).json({
         success: false,
         error: '记录不存在'
       });
     }
-    
-    // 验证用户权限（管理员可以看到所有，普通用户只能看自己的）
-    if (userId && record.userId && record.userId !== userId && record.userId !== 'anonymous') {
+
+    // 管理员可查看所有记录
+    if (adminKey && adminKey === ADMIN_PASSWORD) {
+      return res.json({ success: true, data: record });
+    }
+
+    // 普通用户必须提供 userId，且必须与记录归属一致
+    // 防止通过猜测 id 越权读取他人（含 anonymous）聊天记录
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        error: '需要提供 userId 以验证访问权限'
+      });
+    }
+
+    if (record.userId !== userId) {
       return res.status(403).json({
         success: false,
         error: '无权限访问'
       });
     }
-    
+
     res.json({
       success: true,
       data: {
@@ -897,12 +990,26 @@ app.post('/api/payment/create', (req, res) => {
 });
 
 // Mock 支付完成 - 仅用于演示
+// 安全：必须验证请求者与订单归属一致，防止他人替他人"付款"或越权完成订单
 app.post('/api/payment/mock-pay', (req, res) => {
   try {
-    const { orderId } = req.body;
+    const { orderId, userId } = req.body;
     if (!orderId) {
       return res.status(400).json({ success: false, error: 'Missing orderId' });
     }
+
+    const order = paymentService.getOrder(orderId);
+    if (!order) {
+      return res.status(404).json({ success: false, error: 'Order not found' });
+    }
+
+    // 管理员可代为完成；普通用户必须与订单归属一致
+    const adminKey = getAdminKey(req);
+    const isAdmin = Boolean(adminKey && adminKey === ADMIN_PASSWORD);
+    if (!isAdmin && (!userId || order.userId !== userId)) {
+      return res.status(403).json({ success: false, error: '无权操作该订单' });
+    }
+
     const result = paymentService.markOrderPaid(orderId, {
       method: 'mock',
       transactionId: 'mock_' + Date.now(),
@@ -948,12 +1055,233 @@ app.get('/api/payment/membership/:userId', (req, res) => {
 // 申请退款
 app.post('/api/payment/refund', (req, res) => {
   try {
-    const { orderId } = req.body;
+    const { orderId, userId } = req.body;
     if (!orderId) return res.status(400).json({ success: false, error: 'Missing orderId' });
+
+    // 安全：订单归属校验，防止他人退款他人的订单
+    const order = paymentService.getOrder(orderId);
+    if (!order) return res.status(404).json({ success: false, error: 'Order not found' });
+
+    const adminKey = getAdminKey(req);
+    const isAdmin = Boolean(adminKey && adminKey === ADMIN_PASSWORD);
+    if (!isAdmin && (!userId || order.userId !== userId)) {
+      return res.status(403).json({ success: false, error: '无权操作该订单' });
+    }
+
     const result = paymentService.refundOrder(orderId);
     res.json({ success: true, data: result });
   } catch (error) {
     res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+// ==================== 对话导出 API ====================
+
+// 站点地址：用于导出图片上的二维码与页脚署名
+const EXPORT_SITE_URL = process.env.VITE_SITE_URL || process.env.SITE_URL || 'https://zero.zxqconsulting.com';
+const EXPORT_BRAND = process.env.EXPORT_BRAND || '知几';
+
+// POST /api/export/image —— 接收图片 dataURL，暂存并返回 { id, filename }
+app.post('/api/export/image', (req, res) => {
+  try {
+    const { dataUrl, filename } = req.body || {};
+    if (!dataUrl || !filename) {
+      return res.status(400).json({ success: false, error: 'Missing dataUrl or filename' });
+    }
+    const result = exportService.storeImage(dataUrl, filename);
+    res.json({ success: true, data: result });
+  } catch (error) {
+    console.error('[Export] Image store failed:', error.message);
+    res.status(error.statusCode || 500).json({ success: false, error: error.message });
+  }
+});
+
+// GET /api/export/image?id=xxx —— 直接下载；&preview=1 返回可长按保存的预览页
+app.get('/api/export/image', (req, res) => {
+  try {
+    const { id, filename, preview } = req.query;
+    if (!id) return res.status(400).json({ success: false, error: 'Missing id' });
+
+    const entry = exportService.getImage(id);
+    if (!entry) {
+      return res.status(404).json({ success: false, error: '图片不存在或已过期，请重新导出' });
+    }
+
+    const safe = exportService.sanitizeFilename(
+      exportService.decodeFilenameSafe(filename) || entry.filename
+    );
+
+    if (preview === '1') {
+      const dataUri = `data:${entry.contentType};base64,${entry.data.toString('base64')}`;
+      const html = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
+  <title>${exportService.escapeHtml(EXPORT_BRAND)} · 对话导出</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #0a0a1a;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      min-height: 100vh; padding: 16px;
+    }
+    img { max-width: 100%; max-height: 85vh; border-radius: 8px; box-shadow: 0 4px 24px rgba(0,0,0,0.5); }
+    .hint { margin-top: 12px; font-size: 13px; color: rgba(255,255,255,0.4); text-align: center; }
+    .brand { margin-top: 6px; font-size: 11px; color: rgba(255,255,255,0.18); text-align: center; }
+  </style>
+</head>
+<body>
+  <img src="${dataUri}" alt="导出图片" />
+  <p class="hint">长按图片可保存到相册或转发</p>
+  <p class="brand">由${exportService.escapeHtml(EXPORT_BRAND)}导出 · ${exportService.escapeHtml(EXPORT_SITE_URL)}</p>
+</body>
+</html>`;
+      res.set('Content-Type', 'text/html; charset=utf-8');
+      res.set('Cache-Control', 'no-store');
+      return res.send(html);
+    }
+
+    res.set('Content-Type', entry.contentType);
+    res.set('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(safe)}`);
+    res.set('Cache-Control', 'no-store');
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.send(entry.data);
+  } catch (error) {
+    console.error('[Export] Image serve failed:', error.message);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// POST /api/export/text —— 接收文本内容，暂存并返回 { id, filename }
+app.post('/api/export/text', (req, res) => {
+  try {
+    const { content, filename } = req.body || {};
+    if (!content || !filename) {
+      return res.status(400).json({ success: false, error: 'Missing content or filename' });
+    }
+    const result = exportService.storeText(content, filename);
+    res.json({ success: true, data: result });
+  } catch (error) {
+    console.error('[Export] Text store failed:', error.message);
+    res.status(error.statusCode || 500).json({ success: false, error: error.message });
+  }
+});
+
+// GET /api/export/text?id=xxx —— 直接下载；&preview=1 返回带一键复制按钮的预览页
+app.get('/api/export/text', (req, res) => {
+  try {
+    const { id, filename, preview } = req.query;
+    if (!id) return res.status(400).json({ success: false, error: 'Missing id' });
+
+    const entry = exportService.getText(id);
+    if (!entry) {
+      return res.status(404).json({ success: false, error: '文本不存在或已过期，请重新导出' });
+    }
+
+    const safe = exportService.sanitizeFilename(
+      exportService.decodeFilenameSafe(filename) || entry.filename
+    );
+
+    if (preview === '1') {
+      const escaped = exportService.escapeHtml(entry.content);
+      const html = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
+  <title>${exportService.escapeHtml(EXPORT_BRAND)} · 对话导出</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #0a0a1a; color: #c8c8d8;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 20px 16px 100px; min-height: 100vh; font-size: 14px; line-height: 1.8;
+    }
+    .header { text-align: center; margin-bottom: 20px; }
+    .header h1 { font-size: 18px; color: #fff; margin-bottom: 4px; }
+    .header p { font-size: 12px; color: #6060a0; }
+    .copy-btn {
+      position: fixed; bottom: 24px; left: 16px; right: 16px;
+      background: linear-gradient(135deg, #fbbf24, #f59e0b); color: #1a1a2e;
+      border: none; border-radius: 12px; padding: 14px 0; font-size: 15px; font-weight: 600;
+      cursor: pointer; -webkit-tap-highlight-color: transparent; z-index: 10;
+    }
+    .copy-btn:active { opacity: 0.85; }
+    .content {
+      white-space: pre-wrap; word-break: break-all; background: #12121e;
+      border-radius: 12px; padding: 16px; border: 1px solid rgba(255,255,255,0.08); overflow-x: auto;
+    }
+    .hint { text-align: center; margin: 12px 0; font-size: 12px; color: rgba(255,255,255,0.25); }
+    .brand { text-align: center; margin-top: 24px; font-size: 11px; color: rgba(255,255,255,0.18); }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>${exportService.escapeHtml(EXPORT_BRAND)}对话记录</h1>
+    <p>${exportService.escapeHtml(safe)}</p>
+  </div>
+  <div class="hint">长按文字可选择复制部分内容</div>
+  <div class="content" id="text-content">${escaped}</div>
+  <button class="copy-btn" id="copy-btn">一键复制全部内容</button>
+  <div class="brand">由${exportService.escapeHtml(EXPORT_BRAND)}导出 · ${exportService.escapeHtml(EXPORT_SITE_URL)}</div>
+  <script>
+    (function() {
+      var btn = document.getElementById('copy-btn');
+      var content = document.getElementById('text-content').innerText;
+
+      function showCopied() {
+        btn.textContent = '已复制！去粘贴吧';
+        btn.style.background = '#34d399';
+        setTimeout(function() {
+          btn.textContent = '一键复制全部内容';
+          btn.style.background = '';
+        }, 3000);
+      }
+
+      function fallbackCopy(text) {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        try {
+          if (document.execCommand('copy')) showCopied();
+          else btn.textContent = '复制失败，请长按内容手动复制';
+        } catch (e) {
+          btn.textContent = '复制失败，请长按内容手动复制';
+        }
+        document.body.removeChild(ta);
+      }
+
+      function doCopy(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(showCopied).catch(function() { fallbackCopy(text); });
+        } else {
+          fallbackCopy(text);
+        }
+      }
+
+      btn.addEventListener('click', function() { doCopy(content); });
+    })();
+  </script>
+</body>
+</html>`;
+      res.set('Content-Type', 'text/html; charset=utf-8');
+      res.set('Cache-Control', 'no-store');
+      return res.send(html);
+    }
+
+    res.set('Content-Type', 'text/plain; charset=utf-8');
+    res.set('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(safe)}`);
+    res.set('Cache-Control', 'no-store');
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.send(entry.content);
+  } catch (error) {
+    console.error('[Export] Text serve failed:', error.message);
+    res.status(500).json({ success: false, error: error.message });
   }
 });
 
@@ -981,7 +1309,7 @@ app.post('/api/admin/login', (req, res) => {
 
 // 获取运营统计数据
 app.get('/api/admin/stats', (req, res) => {
-  const { adminKey } = req.query;
+  const adminKey = getAdminKey(req);
   
   if (adminKey !== ADMIN_PASSWORD) {
     return res.status(401).json({ success: false, error: '未授权' });
@@ -1065,7 +1393,8 @@ app.get('/api/admin/stats', (req, res) => {
 
 // 获取用户列表
 app.get('/api/admin/users', (req, res) => {
-  const { adminKey, page = 1, limit = 20 } = req.query;
+  const { page = 1, limit = 20 } = req.query;
+  const adminKey = getAdminKey(req);
   
   if (adminKey !== ADMIN_PASSWORD) {
     return res.status(401).json({ success: false, error: '未授权' });
@@ -1126,7 +1455,8 @@ app.get('/api/admin/users', (req, res) => {
 
 // 获取聊天记录详情
 app.get('/api/admin/chats', (req, res) => {
-  const { adminKey, page = 1, limit = 20, module, userId } = req.query;
+  const { page = 1, limit = 20, module, userId } = req.query;
+  const adminKey = getAdminKey(req);
   
   if (adminKey !== ADMIN_PASSWORD) {
     return res.status(401).json({ success: false, error: '未授权' });
@@ -1174,7 +1504,7 @@ app.get('/api/admin/chats', (req, res) => {
 
 // 获取单条聊天记录的完整内容
 app.get('/api/admin/chat/:id', (req, res) => {
-  const { adminKey } = req.query;
+  const adminKey = getAdminKey(req);
   const { id } = req.params;
   
   if (adminKey !== ADMIN_PASSWORD) {
@@ -1194,7 +1524,8 @@ app.get('/api/admin/chat/:id', (req, res) => {
 
 // 导出数据
 app.get('/api/admin/export', (req, res) => {
-  const { adminKey, format = 'json', type = 'chats' } = req.query;
+  const { format = 'json', type = 'chats' } = req.query;
+  const adminKey = getAdminKey(req);
   
   if (adminKey !== ADMIN_PASSWORD) {
     return res.status(401).json({ success: false, error: '未授权' });
@@ -1212,14 +1543,22 @@ app.get('/api/admin/export', (req, res) => {
       }));
       
       if (format === 'csv') {
-        const csvHeader = '用户ID,创建时间,最后活跃,总聊天数,使用模块,姓名,生日,是否会员,订阅计划\n';
-        const csvRows = userList.map(u => 
-          `${u.userId},${u.createdAt || ''},${u.lastActiveAt || ''},${u.totalChats || 0},${(u.modulesUsed || []).join(';')},${u.profile?.name || ''},${u.profile?.birthday || ''},${u.isPremium},${u.subscriptionPlan}`
-        ).join('\n');
-        
-        res.setHeader('Content-Type', 'text/csv');
+        const csvHeader = ['用户ID', '创建时间', '最后活跃', '总聊天数', '使用模块', '姓名', '生日', '是否会员', '订阅计划'];
+        const csvRows = userList.map(u => [
+          u.userId,
+          u.createdAt || '',
+          u.lastActiveAt || '',
+          u.totalChats || 0,
+          (u.modulesUsed || []).join(';'),
+          u.profile?.name || '',
+          u.profile?.birthday || '',
+          u.isPremium,
+          u.subscriptionPlan
+        ]);
+
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
         res.setHeader('Content-Disposition', 'attachment; filename=user_profiles.csv');
-        res.send(csvHeader + csvRows);
+        res.send(buildCsv(csvHeader, csvRows));
       } else {
         res.json({ success: true, data: userList });
       }
@@ -1231,28 +1570,39 @@ app.get('/api/admin/export', (req, res) => {
       }));
       
       if (format === 'csv') {
-        const csvHeader = '用户ID,计划,激活状态,开始日期,到期日期,支付方式,支付金额\n';
-        const csvRows = membershipList.map(m => 
-          `${m.userId},${m.plan || ''},${m.active || false},${m.startDate || ''},${m.expiryDate || ''},${m.paymentMethod || ''},${m.amount || ''}`
-        ).join('\n');
-        
-        res.setHeader('Content-Type', 'text/csv');
+        const csvHeader = ['用户ID', '计划', '激活状态', '开始日期', '到期日期', '支付方式', '支付金额'];
+        const csvRows = membershipList.map(m => [
+          m.userId,
+          m.plan || '',
+          m.active || false,
+          m.startDate || '',
+          m.expiryDate || '',
+          m.paymentMethod || '',
+          m.amount || ''
+        ]);
+
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
         res.setHeader('Content-Disposition', 'attachment; filename=memberships.csv');
-        res.send(csvHeader + csvRows);
+        res.send(buildCsv(csvHeader, csvRows));
       } else {
         res.json({ success: true, data: membershipList });
       }
     } else {
       // 导出聊天记录
       if (format === 'csv') {
-        const csvHeader = 'ID,用户ID,模块,消息数,创建时间,是否会员\n';
-        const csvRows = chatHistoryStore.map(c => 
-          `${c.id},${c.userId || ''},${c.module || ''},${c.messages?.length || 0},${c.createdAt || ''},${c.isPremium || false}`
-        ).join('\n');
-        
-        res.setHeader('Content-Type', 'text/csv');
+        const csvHeader = ['ID', '用户ID', '模块', '消息数', '创建时间', '是否会员'];
+        const csvRows = chatHistoryStore.map(c => [
+          c.id,
+          c.userId || '',
+          c.module || '',
+          c.messages?.length || 0,
+          c.createdAt || '',
+          c.isPremium || false
+        ]);
+
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
         res.setHeader('Content-Disposition', 'attachment; filename=chat_history.csv');
-        res.send(csvHeader + csvRows);
+        res.send(buildCsv(csvHeader, csvRows));
       } else {
         res.json({ success: true, data: chatHistoryStore });
       }
@@ -1264,7 +1614,8 @@ app.get('/api/admin/export', (req, res) => {
 
 // 获取所有用户档案
 app.get('/api/admin/user-profiles', (req, res) => {
-  const { adminKey, page = 1, limit = 20 } = req.query;
+  const { page = 1, limit = 20 } = req.query;
+  const adminKey = getAdminKey(req);
   
   if (adminKey !== ADMIN_PASSWORD) {
     return res.status(401).json({ success: false, error: '未授权' });
@@ -1297,7 +1648,7 @@ app.get('/api/admin/user-profiles', (req, res) => {
 
 // 获取单个用户详情
 app.get('/api/admin/user-profile/:userId', (req, res) => {
-  const { adminKey } = req.query;
+  const adminKey = getAdminKey(req);
   const { userId } = req.params;
   
   if (adminKey !== ADMIN_PASSWORD) {
@@ -1330,7 +1681,8 @@ app.get('/api/admin/user-profile/:userId', (req, res) => {
 
 // 会员管理 API
 app.get('/api/admin/memberships', (req, res) => {
-  const { adminKey, page = 1, limit = 20, status } = req.query;
+  const { page = 1, limit = 20, status } = req.query;
+  const adminKey = getAdminKey(req);
   
   if (adminKey !== ADMIN_PASSWORD) {
     return res.status(401).json({ success: false, error: '未授权' });
@@ -1376,7 +1728,7 @@ app.get('/api/admin/memberships', (req, res) => {
 
 // 添加/更新会员
 app.post('/api/admin/membership', (req, res) => {
-  const { adminKey } = req.query;
+  const adminKey = getAdminKey(req);
   const { userId, plan, durationDays, paymentMethod, amount, notes } = req.body;
   
   if (adminKey !== ADMIN_PASSWORD) {
@@ -1412,7 +1764,7 @@ app.post('/api/admin/membership', (req, res) => {
 
 // 删除会员
 app.delete('/api/admin/membership/:userId', (req, res) => {
-  const { adminKey } = req.query;
+  const adminKey = getAdminKey(req);
   const { userId } = req.params;
   
   if (adminKey !== ADMIN_PASSWORD) {
@@ -1434,7 +1786,8 @@ app.delete('/api/admin/membership/:userId', (req, res) => {
 
 // 获取高级统计报表
 app.get('/api/admin/analytics', (req, res) => {
-  const { adminKey, period = '30' } = req.query;
+  const { period = '30' } = req.query;
+  const adminKey = getAdminKey(req);
   
   if (adminKey !== ADMIN_PASSWORD) {
     return res.status(401).json({ success: false, error: '未授权' });
@@ -1510,7 +1863,7 @@ app.get('/api/admin/analytics', (req, res) => {
 
 // 充值积分（手动充值）
 app.post('/api/admin/recharge', (req, res) => {
-  const { adminKey } = req.query;
+  const adminKey = getAdminKey(req);
   const { userId, credits } = req.body;
 
   if (adminKey !== ADMIN_PASSWORD) {

@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, nextTick, watch, onUnmounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useChatStore } from '../stores/chat'
 import { useProfileStore } from '../stores/profile'
 import { useLanguageStore, t } from '../i18n'
@@ -9,11 +9,13 @@ import { soundManager } from '../utils/sound'
 import { voiceInput } from '../utils/voice'
 import ProfileSelector from '../components/ProfileSelector.vue'
 import ImageUpload from '../components/ImageUpload.vue'
+import ExportPanel from '../components/ExportPanel.vue'
 import { questionTranslations, greetingTranslations, namePrefixTranslations, suggestionsTranslations, mbtiTestButtonTranslations } from '../i18n/translations'
-import { marked } from 'marked'
+import { renderSafeMarkdown } from '../utils/markdown'
 import { mbtiQuestions, mbtiDescriptions, calculateMBTI } from '../data/mbti'
 
 const route = useRoute()
+const router = useRouter()
 const chatStore = useChatStore()
 const profileStore = useProfileStore()
 const languageStore = useLanguageStore()
@@ -38,15 +40,10 @@ const track = (toolName, action, params = {}) => {
   }
 }
 
-// 解析 Markdown 为 HTML
+// 解析 Markdown 为 HTML（渲染前消毒，防止 AI 回复中的 XSS）
 const renderMarkdown = (text) => {
   if (!text) return ''
-  // 配置 marked 选项
-  marked.setOptions({
-    breaks: true,
-    gfm: true
-  })
-  return marked.parse(text)
+  return renderSafeMarkdown(text)
 }
 
 // 格式化消息内容（解析 Markdown）
@@ -128,6 +125,7 @@ const currentMessageIndex = ref(-1)
 // 新增：弹窗控制
 const showProfileSelector = ref(false)
 const showImageUpload = ref(false)
+const showExportPanel = ref(false)
 
 // MBTI 测试相关状态
 const showMbtiTest = ref(false)
@@ -479,6 +477,13 @@ function openProfileSelector() {
 function openImageUpload() {
   showImageUpload.value = true
 }
+
+// 打开导出面板
+function openExport() {
+  if (!chatStore.messages.length) return
+  showExportPanel.value = true
+  track('export', 'open', { module: currentModule.value, messageCount: chatStore.messages.length })
+}
 </script>
 
 <template>
@@ -493,6 +498,15 @@ function openImageUpload() {
       <div class="header-right">
         <button class="header-btn" @click="openImageUpload" title="上传图片">
           <span class="btn-icon">📷</span>
+        </button>
+        <button
+          class="header-btn"
+          @click="openExport"
+          :title="t('export.title', getCurrentLang())"
+          :disabled="!chatStore.messages.length"
+        >
+          <span class="btn-icon">📤</span>
+          <span class="btn-text export-text">{{ t('export.title', getCurrentLang()) }}</span>
         </button>
         <button class="header-btn" @click="openProfileSelector" :title="t('chat.selectProfile', getCurrentLang())">
           <span class="btn-icon">👤</span>
@@ -741,6 +755,14 @@ function openImageUpload() {
       @close="showImageUpload = false" 
     />
 
+    <!-- 对话导出面板 -->
+    <ExportPanel
+      :visible="showExportPanel"
+      :messages="chatStore.messages"
+      :module-name="currentModule?.name || '知几'"
+      @close="showExportPanel = false"
+    />
+
     <!-- 用量限制提示弹窗 -->
     <div v-if="showLimitModal" class="limit-modal-overlay" @click.self="showLimitModal = false">
       <div class="limit-modal">
@@ -810,6 +832,26 @@ function openImageUpload() {
 .header-btn:hover {
   background: rgba(255,255,255,0.15);
 }
+
+/* 导出按钮：金色描边，暗示这是「产出型」操作 */
+.header-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.header-btn:disabled:hover {
+  background: rgba(255,255,255,0.08);
+}
+
+.header-btn:has(.export-text) {
+  border-color: rgba(251,191,36,0.35);
+  background: rgba(251,191,36,0.1);
+  color: #fbbf24;
+}
+.header-btn:has(.export-text):hover:not(:disabled) {
+  background: rgba(251,191,36,0.2);
+  border-color: rgba(251,191,36,0.6);
+}
+.export-text { white-space: nowrap; }
 
 .btn-icon {
   font-size: 14px;

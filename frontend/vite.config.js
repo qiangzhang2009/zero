@@ -21,7 +21,8 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': {
-        target: 'http://localhost:3000',
+        // 与 backend 的 PORT 保持一致；可用 VITE_DEV_API_TARGET 覆盖
+        target: process.env.VITE_DEV_API_TARGET || 'http://localhost:3000',
         changeOrigin: true
       }
     }
