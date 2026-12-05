@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useLanguageStore } from '../i18n'
 import { tLegal } from '../i18n/legal'
 
@@ -16,13 +16,30 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  // 受控显示状态：支持 v-model:show（父组件可直接控制弹窗显隐）
+  show: {
+    type: Boolean,
+    default: undefined,
+  },
 })
 
-const emit = defineEmits(['close', 'accept'])
+const emit = defineEmits(['close', 'accept', 'update:show'])
 
 const showModal = ref(false)
 const showDetails = ref(false)
 const hasAgreed = ref(false)
+
+// 受控 / 非受控：外部传了 show 就以外部为准，否则用内部状态
+const isControlled = computed(() => props.show !== undefined)
+const visible = computed(() => (isControlled.value ? props.show : showModal.value))
+
+watch(
+  () => props.show,
+  (val) => {
+    if (val !== undefined) showModal.value = val
+  },
+  { immediate: true }
+)
 
 const t = (key) => tLegal(key, currentLang.value)
 
@@ -44,11 +61,13 @@ function accept() {
   }))
   hasAgreed.value = true
   showModal.value = false
+  emit('update:show', false)
   emit('accept')
 }
 
 function close() {
   showModal.value = false
+  emit('update:show', false)
   emit('close')
 }
 
@@ -59,7 +78,7 @@ function openDetails() {
 
 <template>
   <!-- Modal Variant: 全屏免责弹窗 -->
-  <div v-if="variant === 'modal' && showModal" class="disclaimer-overlay" @click.self="close">
+  <div v-if="variant === 'modal' && visible" class="disclaimer-overlay" @click.self="close">
     <div class="disclaimer-modal">
       <button class="modal-close" @click="close">×</button>
       <div class="modal-icon">⚠️</div>

@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { useLanguageStore } from '../i18n'
 import { useUsageStore } from '../stores/usage'
 import { getApiUrl, getWechatId } from '../config'
+import { getUserId } from '../utils/user'
 
 const router = useRouter()
 const languageStore = useLanguageStore()
@@ -221,14 +222,8 @@ function getCurrency() {
   return map[currentLang] || 'USD'
 }
 
-const userId = computed(() => {
-  let id = localStorage.getItem('zhiJi_user_id')
-  if (!id) {
-    id = 'u_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6)
-    localStorage.setItem('zhiJi_user_id', id)
-  }
-  return id
-})
+// 统一由 utils/user 生成，避免与聊天/支付流程的 userId 不一致
+const userId = computed(() => getUserId())
 
 async function loadPlans() {
   isLoading.value = true

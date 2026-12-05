@@ -8,6 +8,7 @@ const ADMIN_KEY = 'zhiJi_is_admin'
 const PAID_CREDITS_KEY = 'zhiJi_paid_credits'
 const USER_ID_KEY = 'zhiJi_user_id'
 
+// 统一从 config.js 取 API 地址（此前的本地副本会把 '/api' 处理两遍）
 function getAPIUrl() {
   const apiBase = import.meta.env.VITE_API_URL || ''
   if (!apiBase || apiBase === '/api') {
@@ -16,6 +17,7 @@ function getAPIUrl() {
   return apiBase.endsWith('/api') ? apiBase : `${apiBase}/api`
 }
 
+// 只读，不创建：避免在仅查看额度时凭空生成用户 ID
 function getUserId() {
   return localStorage.getItem(USER_ID_KEY) || ''
 }
@@ -39,8 +41,11 @@ async function verifyAdminStatus() {
   
   try {
     // 调用后端验证 token 是否有效
+    // 使用请求头传递管理员密钥，避免密码出现在 URL 中
     const apiUrl = getAPIUrl()
-    const res = await fetch(`${apiUrl}/admin/stats?adminKey=${token}`)
+    const res = await fetch(`${apiUrl}/admin/stats`, {
+      headers: { 'X-Admin-Key': token }
+    })
     if (res.ok) {
       isAdminAuthenticated.value = true
       isAdmin.value = true

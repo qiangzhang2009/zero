@@ -228,23 +228,6 @@ function getModuleId(index) {
       v-model:show="showAgeConfirm"
       @accept="onDisclaimerAccept"
     />
-
-    <!-- MBTI测试弹窗 -->
-    <div v-if="showMbtiPopup" class="mbti-popup-overlay" @click.self="closeMbtiPopup">
-      <div class="mbti-popup">
-        <button class="mbti-popup-close" @click="closeMbtiPopup">×</button>
-        <div class="mbti-popup-icon">🎯</div>
-        <h2 class="mbti-popup-title">{{ languageStore.t('mbtiDiscover') }}</h2>
-        <p class="mbti-popup-desc">{{ languageStore.t('mbtiPopupDesc') }}</p>
-        <div class="mbti-popup-versions">
-          <button class="mbti-version-btn" @click="startMbtiTest">
-            <span class="version-name">{{ languageStore.t('takeTestNow') }}</span>
-            <span class="version-arrow">→</span>
-          </button>
-        </div>
-        <button class="mbti-popup-skip" @click="closeMbtiPopup">{{ languageStore.t('maybeLater') }}</button>
-      </div>
-    </div>
   </div>
 </template>
 

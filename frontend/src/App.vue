@@ -46,10 +46,12 @@ function onAgeConfirmed() {
 }
 
 function onAgeRejected() {
-  // 拒绝：可以选择清除数据并提示
+  // 用户未满 18 岁：给出提示并刷新回年龄验证，
+  // 避免 showApp=false 后弹窗已关闭导致页面永久空白且无法恢复
   alert(t('ageVerify.rejectedMessage', 'zh-CN') || '感谢您的理解。')
   showApp.value = false
-  // 不渲染内容
+  localStorage.removeItem('zhiJi_age_verified')
+  window.location.reload()
 }
 </script>
 

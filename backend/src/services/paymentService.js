@@ -88,7 +88,6 @@ export const PRICING_PLANS = {
 const DATA_DIR = path.join(process.cwd(), 'data');
 const ORDERS_FILE = path.join(DATA_DIR, 'orders.json');
 const MEMBERSHIPS_FILE = path.join(DATA_DIR, 'memberships.json');
-
 // 确保数据目录存在
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -116,7 +115,15 @@ function saveJson(file, data) {
 
 // 订单管理
 let orders = loadJson(ORDERS_FILE);
-let memberships = loadJson(MEMBERSHIPS_FILE);
+// 会员数据：与 index.js 统一为「以 userId 为键的对象」格式
+let memberships = loadJson(MEMBERSHIPS_FILE, {});
+// 兼容旧版数组格式
+if (Array.isArray(memberships)) {
+  memberships = memberships.reduce((acc, m) => {
+    if (m && m.userId) acc[m.userId] = m;
+    return acc;
+  }, {});
+}
 
 function saveOrders() { saveJson(ORDERS_FILE, orders); }
 function saveMemberships() { saveJson(MEMBERSHIPS_FILE, memberships); }
@@ -251,22 +258,24 @@ export function markOrderPaid(orderId, paymentData = {}) {
     const startDate = new Date();
     const expiresAt = new Date(startDate.getTime() + order.durationDays * 24 * 60 * 60 * 1000);
 
-    // 移除同一用户已存在的会员
-    memberships = memberships.filter(m => m.userId !== order.userId);
-
-    // 创建新会员
+    // 创建/覆盖同一用户的会员记录
     const membership = {
       id: 'mem_' + Date.now(),
       userId: order.userId,
       tier: order.tier,
+      plan: order.tier,
       orderId: order.id,
-      startDate: startDate.toISOString(),
-      expiresAt: expiresAt.toISOString(),
+      active: true,
       status: 'active',
+      startDate: startDate.toISOString(),
+      expiryDate: expiresAt.toISOString(),
+      expiresAt: expiresAt.toISOString(),
       dailyCredits: order.dailyCredits,
-      features: order.metadata.features || []
+      features: order.metadata.features || [],
+      paymentMethod: order.paymentMethod,
+      amount: order.amount
     };
-    memberships.push(membership);
+    memberships[order.userId] = membership;
     saveMemberships();
     order.membershipId = membership.id;
   }
@@ -295,7 +304,12 @@ export function getUserOrders(userId) {
  * 查询用户当前会员
  */
 export function getUserMembership(userId) {
-  return memberships.find(m => m.userId === userId && m.status === 'active');
+  const m = memberships[userId];
+  if (!m) return null;
+  // 已过期的会员视为无效
+  const expiry = m.expiryDate || m.expiresAt;
+  if (expiry && new Date(expiry) < new Date()) return null;
+  return m;
 }
 
 /**
@@ -311,8 +325,12 @@ export function refundOrder(orderId) {
 
   // 取消关联的会员
   if (order.membershipId) {
-    const m = memberships.find(m => m.id === order.membershipId);
-    if (m) m.status = 'cancelled';
+    const userId = order.userId;
+    const m = memberships[userId];
+    if (m && m.id === order.membershipId) {
+      m.status = 'cancelled';
+      m.active = false;
+    }
   }
 
   saveOrders();

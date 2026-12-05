@@ -67,7 +67,7 @@ async function submitMembership() {
 // 删除会员
 async function deleteMembership(userId) {
   if (!confirm('确定要删除该会员资格吗？')) return
-  const data = await adminFetch(`${ADMIN_API}/admin/membership/${userId}?adminKey=${getToken()}`, {
+  const data = await adminFetch(`${ADMIN_API}/admin/membership/${userId}`, {
     method: 'DELETE'
   })
   if (data.success) {
@@ -86,7 +86,7 @@ async function submitRecharge() {
     alert('请输入有效的积分数量')
     return
   }
-  const data = await adminFetch(`${ADMIN_API}/admin/recharge?adminKey=${getToken()}`, {
+  const data = await adminFetch(`${ADMIN_API}/admin/recharge`, {
     method: 'POST',
     body: JSON.stringify({ userId: rechargeForm.value.userId, credits })
   })
@@ -187,7 +187,7 @@ async function adminFetch(url, options = {}) {
 
 // 加载统计数据
 async function loadStats() {
-  const data = await adminFetch(`${ADMIN_API}/admin/stats?adminKey=${getToken()}`)
+  const data = await adminFetch(`${ADMIN_API}/admin/stats`)
   if (data.success) {
     stats.value = data.data
   }
@@ -204,7 +204,7 @@ async function loadModules() {
 // 加载用户列表
 async function loadUsers(page = 1) {
   userPage.value = page
-  const data = await adminFetch(`${ADMIN_API}/admin/users?adminKey=${getToken()}&page=${page}&limit=20`)
+  const data = await adminFetch(`${ADMIN_API}/admin/users?page=${page}&limit=20`)
   if (data.success) {
     users.value = data.data.users
   }
@@ -213,7 +213,7 @@ async function loadUsers(page = 1) {
 // 加载聊天记录
 async function loadChats(page = 1, module = '', userId = '') {
   chatPage.value = page
-  let url = `${ADMIN_API}/admin/chats?adminKey=${getToken()}&page=${page}&limit=20`
+  let url = `${ADMIN_API}/admin/chats?page=${page}&limit=20`
   if (module) url += `&module=${module}`
   if (userId) url += `&userId=${userId}`
   const data = await adminFetch(url)
@@ -224,7 +224,7 @@ async function loadChats(page = 1, module = '', userId = '') {
 
 // 查看聊天详情
 async function viewChat(id) {
-  const data = await adminFetch(`${ADMIN_API}/admin/chat/${id}?adminKey=${getToken()}`)
+  const data = await adminFetch(`${ADMIN_API}/admin/chat/${id}`)
   if (data.success) {
     selectedChat.value = data.data
   }
@@ -238,7 +238,7 @@ function closeChat() {
 // 加载用户档案
 async function loadProfiles(page = 1) {
   profilePage.value = page
-  const data = await adminFetch(`${ADMIN_API}/admin/user-profiles?adminKey=${getToken()}&page=${page}&limit=20`)
+  const data = await adminFetch(`${ADMIN_API}/admin/user-profiles?page=${page}&limit=20`)
   if (data.success) {
     profiles.value = data.data.users
   }
@@ -247,7 +247,7 @@ async function loadProfiles(page = 1) {
 // 加载会员列表
 async function loadMemberships(page = 1) {
   membershipPage.value = page
-  const data = await adminFetch(`${ADMIN_API}/admin/memberships?adminKey=${getToken()}&page=${page}&limit=20`)
+  const data = await adminFetch(`${ADMIN_API}/admin/memberships?page=${page}&limit=20`)
   if (data.success) {
     memberships.value = data.data.memberships
   }
@@ -255,7 +255,7 @@ async function loadMemberships(page = 1) {
 
 // 加载高级分析
 async function loadAnalytics(period = 30) {
-  const data = await adminFetch(`${ADMIN_API}/admin/analytics?adminKey=${getToken()}&period=${period}`)
+  const data = await adminFetch(`${ADMIN_API}/admin/analytics?period=${period}`)
   if (data.success) {
     analytics.value = data.data
   }
@@ -263,7 +263,7 @@ async function loadAnalytics(period = 30) {
 
 // 查看用户详情
 async function viewUserProfile(userId) {
-  const data = await adminFetch(`${ADMIN_API}/admin/user-profile/${userId}?adminKey=${getToken()}`)
+  const data = await adminFetch(`${ADMIN_API}/admin/user-profile/${userId}`)
   if (data.success) {
     selectedUserProfile.value = data.data
   }
@@ -276,7 +276,7 @@ function closeUserProfile() {
 
 // 添加会员
 async function addMembership(userId, plan, durationDays, amount) {
-  const data = await adminFetch(`${ADMIN_API}/admin/membership?adminKey=${getToken()}`, {
+  const data = await adminFetch(`${ADMIN_API}/admin/membership`, {
     method: 'POST',
     body: JSON.stringify({ userId, plan, durationDays, amount })
   })
@@ -289,9 +289,30 @@ async function addMembership(userId, plan, durationDays, amount) {
 }
 
 // 导出数据
+// 使用 fetch + 请求头携带管理员密钥，避免密码出现在 URL 中
 async function exportData(format = 'json', type = 'chats') {
-  const url = `${ADMIN_API}/admin/export?adminKey=${getToken()}&format=${format}&type=${type}`
-  window.open(url, '_blank')
+  const url = `${ADMIN_API}/admin/export?format=${format}&type=${type}`
+  try {
+    const res = await fetch(url, {
+      headers: { 'X-Admin-Key': getToken() }
+    })
+    if (!res.ok) {
+      alert('导出失败，请重新登录后再试')
+      return
+    }
+    const blob = await res.blob()
+    const downloadUrl = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = downloadUrl
+    link.download = `${type}.${format === 'csv' ? 'csv' : 'json'}`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(downloadUrl)
+  } catch (e) {
+    console.error('导出失败:', e)
+    alert('导出失败，请稍后再试')
+  }
 }
 
 // 格式化日期
@@ -335,6 +356,7 @@ onMounted(() => {
             type="password" 
             v-model="password" 
             placeholder="请输入管理员密码"
+            autocomplete="current-password"
             class="password-input"
           />
           <button type="submit" :disabled="loading" class="login-btn">

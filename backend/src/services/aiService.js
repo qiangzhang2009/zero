@@ -340,69 +340,67 @@ export const modulePrompts = {
   }
 };
 
+// 检测消息中是否包含图片
+function messagesHaveImage(messages) {
+  for (const msg of messages) {
+    if (msg.role === 'user' && Array.isArray(msg.content)) {
+      for (const part of msg.content) {
+        if (part.type === 'image_url') return true;
+      }
+    }
+  }
+  return false;
+}
+
+// 构建 Mock 响应（统一入口）
+function buildMockResponse(messages, module, language, fallbackReason) {
+  const lastUserMsg = messages.filter(m => m.role === 'user').pop();
+  let userText = '';
+  if (typeof lastUserMsg?.content === 'string') {
+    userText = lastUserMsg.content;
+  } else if (Array.isArray(lastUserMsg?.content)) {
+    // 多模态消息：取文本部分
+    userText = lastUserMsg.content.find(p => p.type === 'text')?.text || '';
+  }
+  return {
+    data: {
+      choices: [{
+        message: {
+          role: 'assistant',
+          content: generateMockResponse(module, userText, language)
+        }
+      }]
+    },
+    mock: true,
+    ...(fallbackReason ? { fallbackReason } : {})
+  };
+}
+
 // 智慧API调用
 async function callAPI(messages, stream = false, options = {}) {
   const { language = 'zh-CN', module = 'default' } = options;
+  const hasImage = messagesHaveImage(messages);
 
   // 检查是否强制启用 Mock 模式
   if (isMockMode()) {
     console.log('[AI] Mock mode forced by env');
-    const lastUserMsg = messages.filter(m => m.role === 'user').pop();
-    const userText = lastUserMsg?.content || '';
-    return {
-      data: {
-        choices: [{
-          message: {
-            role: 'assistant',
-            content: generateMockResponse(module, typeof userText === 'string' ? userText : '', language)
-          }
-        }]
-      },
-      mock: true
-    };
+    return buildMockResponse(messages, module, language);
   }
 
   // 检查 API_KEY 是否配置
   if (!API_KEY) {
     console.warn('[AI] DEEPSEEK_API_KEY 未设置，自动 fallback 到 Mock 模式');
-    const lastUserMsg = messages.filter(m => m.role === 'user').pop();
-    const userText = lastUserMsg?.content || '';
-    return {
-      data: {
-        choices: [{
-          message: {
-            role: 'assistant',
-            content: generateMockResponse(module, typeof userText === 'string' ? userText : '', language)
-          }
-        }]
-      },
-      mock: true
-    };
+    return buildMockResponse(messages, module, language);
   }
 
+  // 多模态：使用支持视觉的模型；模型不可用时降级为纯文本，绝不丢失用户问题
+  const model = hasImage ? (process.env.AI_VISION_MODEL || 'deepseek-vl2') : 'deepseek-chat';
+
   try {
-    // 检查消息中是否包含图片
-    let hasImage = false
-    for (const msg of messages) {
-      if (msg.role === 'user' && Array.isArray(msg.content)) {
-        for (const part of msg.content) {
-          if (part.type === 'image_url') {
-            hasImage = true
-            break
-          }
-        }
-      }
-    }
-
-    // 如果有图片但API不支持，给出友好提示
-    if (hasImage) {
-      throw new Error('图片识别服务暂不可用，请文字描述您的手相特征')
-    }
-
     const response = await axios.post(
       `${BASE_URL}/v1/chat/completions`,
       {
-        model: 'deepseek-chat', // 智慧模型
+        model,
         messages,
         stream,
         temperature: 0.7,
@@ -419,24 +417,50 @@ async function callAPI(messages, stream = false, options = {}) {
     );
     return response;
   } catch (error) {
+    // 视觉模型不可用时，降级为纯文本重试一次（保留用户问题内容）
+    if (hasImage) {
+      console.warn('[AI] 多模态调用失败，降级为纯文本模式:', error.response?.data?.error?.message || error.message);
+      try {
+        const textOnlyMessages = messages.map(msg => {
+          if (msg.role !== 'user' || !Array.isArray(msg.content)) return msg;
+          const text = msg.content.find(p => p.type === 'text')?.text || '';
+          return { role: 'user', content: text };
+        });
+
+        const response = await axios.post(
+          `${BASE_URL}/v1/chat/completions`,
+          {
+            model: 'deepseek-chat',
+            messages: textOnlyMessages,
+            stream,
+            temperature: 0.7,
+            max_tokens: 2048
+          },
+          {
+            headers: {
+              'Authorization': `Bearer ${API_KEY}`,
+              'Content-Type': 'application/json'
+            },
+            responseType: stream ? 'stream' : 'json',
+            timeout: 60000
+          }
+        );
+        return response;
+      } catch (retryError) {
+        error = retryError;
+      }
+    }
+
     // API 失败时自动 fallback 到 Mock 模式（仅当 AI_MOCK_MODE 不是 'false'）
     const mockMode = getMockModeSetting();
     if (mockMode !== 'false') {
       console.warn('[AI] API 调用失败，fallback 到 Mock 模式:', error.response?.data?.error?.message || error.message);
-      const lastUserMsg = messages.filter(m => m.role === 'user').pop();
-      const userText = lastUserMsg?.content || '';
-      return {
-        data: {
-          choices: [{
-            message: {
-              role: 'assistant',
-              content: generateMockResponse(module, typeof userText === 'string' ? userText : '', language)
-            }
-          }]
-        },
-        mock: true,
-        fallbackReason: error.response?.data?.error?.message || error.message
-      };
+      return buildMockResponse(
+        messages,
+        module,
+        language,
+        error.response?.data?.error?.message || error.message
+      );
     }
 
     // 如果明确禁用 Mock，抛出原始错误

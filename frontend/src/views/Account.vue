@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { useLanguageStore, t } from '../i18n'
 import { useUsageStore } from '../stores/usage'
 import { getApiUrl } from '../config'
+import { getUserId } from '../utils/user'
 
 const router = useRouter()
 const languageStore = useLanguageStore()
@@ -16,14 +17,8 @@ const isLoading = ref(true)
 const loadError = ref(false)
 const showCancelConfirm = ref(false)
 
-const userId = computed(() => {
-  let id = localStorage.getItem('zhiJi_user_id')
-  if (!id) {
-    id = 'u_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6)
-    localStorage.setItem('zhiJi_user_id', id)
-  }
-  return id
-})
+// 统一由 utils/user 生成，避免与聊天/支付流程的 userId 不一致
+const userId = computed(() => getUserId())
 
 async function loadData() {
   isLoading.value = true
@@ -106,7 +101,8 @@ async function requestRefund(orderId) {
     const res = await fetch(`${getApiUrl()}/payment/refund`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orderId })
+      // 必须带上 userId：后端会校验请求者与订单归属一致，防止越权退款
+      body: JSON.stringify({ orderId, userId: userId.value })
     })
     const data = await res.json()
     if (data.success) {

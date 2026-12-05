@@ -1,19 +1,15 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
+import { getTrackingApiUrl, getTenantSlug } from '../config'
+import { sendTrackingEvent } from '../utils/tracking'
+import { getUserId } from '../utils/user'
+import { getTrackingSessionId } from '../utils/tracking-id'
 
-// 后台管理系统 API 地址
-const TRACKING_API_URL = 'https://websites-admin.zxqconsulting.com/api/tracking'
-const TENANT_SLUG = 'zero'
+// 后台管理系统 API 地址（统一从 config.js 读取，支持环境变量覆盖）
+const TRACKING_API_URL = getTrackingApiUrl()
+const TENANT_SLUG = getTenantSlug()
 
-// 生成或获取用户ID
-function getUserId() {
-  let userId = localStorage.getItem('zhiJi_user_id')
-  if (!userId) {
-    userId = 'user_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9)
-    localStorage.setItem('zhiJi_user_id', userId)
-  }
-  return userId
-}
+// 用户ID 统一由 utils/user 提供
 
 // 计算档案完整度
 function calculateProfileCompleteness(profile) {
@@ -31,25 +27,23 @@ function calculateProfileCompleteness(profile) {
 function trackProfile(profileData, action = 'create') {
   try {
     const visitorId = getUserId()
-    fetch(TRACKING_API_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        event_type: 'profile_' + action,
-        tenant_slug: TENANT_SLUG,
-        visitor_id: visitorId,
-        event_data: {
-          profile_id: profileData.id || profileData.profile_id || 'default',
-          profile_type: 'bazi',
-          name: profileData.name,
-          birthday: profileData.birthday,
-          birth_time: profileData.hour,
-          gender: profileData.gender,
-          profile_data: profileData.bazi || {},
-          completeness: calculateProfileCompleteness(profileData),
-          timestamp: new Date().toISOString()
-        }
-      })
+    sendTrackingEvent(TRACKING_API_URL, {
+      event_type: 'profile_' + action,
+      tenant_slug: TENANT_SLUG,
+      visitor_id: visitorId,
+      // 与 main.js / chat.js 保持同一 session 命名空间，便于后台按会话串联
+      session_id: getTrackingSessionId(),
+      event_data: {
+        profile_id: profileData.id || profileData.profile_id || 'default',
+        profile_type: 'bazi',
+        name: profileData.name,
+        birthday: profileData.birthday,
+        birth_time: profileData.hour,
+        gender: profileData.gender,
+        profile_data: profileData.bazi || {},
+        completeness: calculateProfileCompleteness(profileData),
+        timestamp: new Date().toISOString()
+      }
     })
   } catch (error) {
     // 静默失败，追踪不影响用户操作

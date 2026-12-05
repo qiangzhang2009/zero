@@ -17,6 +17,8 @@ const isDragging = ref(false)
 const selectedFile = ref(null)
 const previewUrl = ref(null)
 const uploading = ref(false)
+// 用模板引用代替 getElementById，避免多实例时选错元素
+const fileInputRef = ref(null)
 
 // 支持的图片类型
 const acceptedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp']
@@ -74,7 +76,7 @@ function handleFileSelect(file) {
 
 // 触发文件选择
 function triggerFileInput() {
-  document.getElementById('file-input').click()
+  fileInputRef.value?.click()
 }
 
 function handleFileInput(e) {
@@ -87,56 +89,68 @@ function handleFileInput(e) {
 // 上传图片
 async function uploadImage() {
   if (!selectedFile.value || uploading.value) return
-  
+
   uploading.value = true
-  
+
   // 将图片转为base64
   const reader = new FileReader()
   reader.onload = async (e) => {
-    const base64 = e.target.result
-    
-    // 发送包含图片的消息
-    const moduleName = chatStore.modules.find(m => m.id === chatStore.currentModule)?.name || 'AI'
-    
-    // 根据不同模块生成不同的提示
-    let prompt = ''
-    switch (chatStore.currentModule) {
-      case 'palm':
-        prompt = '请帮我分析这张手掌照片中的掌纹'
-        break
-      case 'tarot':
-        prompt = '请帮我解读这张塔罗牌'
-        break
-      case 'dream':
-        prompt = '请帮我分析这张图片与我的梦境'
-        break
-      case 'fengshui':
-        prompt = '请帮我分析这张图片中的风水布局'
-        break
-      case 'zodiac':
-        prompt = '请帮我分析这张星座图片'
-        break
-      default:
-        prompt = '请帮我分析这张图片'
+    try {
+      const base64 = e.target.result
+
+      // 发送包含图片的消息
+      const moduleName = chatStore.modules.find(m => m.id === chatStore.currentModule)?.name || 'AI'
+
+      // 根据不同模块生成不同的提示
+      let prompt = ''
+      switch (chatStore.currentModule) {
+        case 'palm':
+          prompt = '请帮我分析这张手掌照片中的掌纹'
+          break
+        case 'tarot':
+          prompt = '请帮我解读这张塔罗牌'
+          break
+        case 'dream':
+          prompt = '请帮我分析这张图片与我的梦境'
+          break
+        case 'fengshui':
+          prompt = '请帮我分析这张图片中的风水布局'
+          break
+        case 'zodiac':
+          prompt = '请帮我分析这张星座图片'
+          break
+        default:
+          prompt = '请帮我分析这张图片'
+      }
+
+      // 添加用户消息（带图片）
+      chatStore.messages.push({
+        role: 'user',
+        content: prompt,
+        image: base64,
+        timestamp: Date.now()
+      })
+
+      soundManager.playSend()
+
+      // 发送到后端
+      await chatStore.sendMessageWithImage(prompt, base64)
+
+      close()
+    } catch (err) {
+      console.error('图片分析失败:', err)
+      alert(t('imageUpload.failed') || '图片分析失败，请稍后再试')
+    } finally {
+      // 无论成功失败都要复位，否则上传按钮会永久禁用
+      uploading.value = false
     }
-    
-    // 添加用户消息（带图片）
-    chatStore.messages.push({
-      role: 'user',
-      content: prompt,
-      image: base64,
-      timestamp: Date.now()
-    })
-    
-    soundManager.playSend()
-    
-    // 发送到后端
-    await chatStore.sendMessageWithImage(prompt, base64)
-    
-    uploading.value = false
-    close()
   }
-  
+
+  reader.onerror = () => {
+    uploading.value = false
+    alert(t('imageUpload.failed') || '图片读取失败，请重新选择')
+  }
+
   reader.readAsDataURL(selectedFile.value)
 }
 
@@ -188,10 +202,10 @@ function removeImage() {
             @drop="handleDrop"
             @click="triggerFileInput"
           >
-            <input 
-              id="file-input" 
-              type="file" 
-              accept="image/*"
+            <input
+              ref="fileInputRef"
+              type="file"
+              accept="image/jpeg,image/png,image/gif,image/webp"
               @change="handleFileInput"
               hidden
             />
