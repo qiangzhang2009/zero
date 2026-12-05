@@ -55,3 +55,11 @@ backend/user_profiles.json
 backend/memberships.json
 backend/recharges.json
 .env*.local
+
+# 运行时业务数据库：下单/续费实时重写，属于本地状态而非源码。
+# 仓库为公开仓库，跟踪这些文件等同于公开用户订单与会员记录。
+backend/data/orders.json
+backend/data/memberships.json
+backend/data/recharges.json
+backend/data/chats.json
+backend/data/user_profiles.json
