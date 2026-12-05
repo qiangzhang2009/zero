@@ -31,9 +31,46 @@
 | AI API | DeepSeek | AI对话服务 |
 
 ### 部署平台
-- **前端**: Vercel
-- **后端**: Railway
+- **前端构建**: Vercel（项目 `zero2`，rootDirectory=frontend）→ 产物 `frontend/dist`
+- **服务承载**: Express 同时提供 `frontend/dist` 静态资源与 `/api/*`，经 Cloudflare 隧道对外暴露
 - **域名**: zero.zxqconsulting.com
+- **同源调用**: 前端 API 基址为相对路径 `/api`，免 CORS；后端改动重启 3003 即可生效，无需重新构建前端
+
+---
+
+## 部署指南
+
+### 生产部署（同源架构）
+
+```bash
+# 1. 构建前端产物
+cd frontend && npm install && npm run build
+
+# 2. 重启后端（Express 提供 dist 静态资源 + API，launchd 常驻）
+launchctl kickstart -k gui/$(id -u)/com.mac.zero2
+
+# 3. 推送触发 Vercel 构建（可选，用于 CDN 侧的静态副本）
+git push origin main
+```
+
+### 本地开发
+
+```bash
+# 后端（端口 3003）
+cd backend && npm run dev
+
+# 前端（端口 5173，/api 代理到 vite.config.js 的 target）
+cd frontend && npm run dev
+```
+
+### 环境变量
+
+| 变量 | 位置 | 说明 |
+|------|------|------|
+| `DEEPSEEK_API_KEY` | 后端 launchd plist / `backend/.env` | AI 服务密钥 |
+| `VITE_API_URL` | `frontend/.env` | 留空即走同源 `/api`；仅前后端不同域名时需填写 |
+| `VITE_TRACKING_API_URL` | `frontend/.env` | 流量追踪上报地址 |
+| `PORT` | 后端 launchd plist | 生产 3003 |
 
 ---
 
@@ -210,68 +247,20 @@ GEO（Generative Engine Optimization）是将网站内容优化为AI搜索引擎
 
 ## ⚙️ 环境变量配置
 
-### 前端 (.env)
+### 前端 (frontend/.env)
 ```env
-VITE_API_URL=https://zero-production-4a85.up.railway.app/api
+# 留空 = 同源 /api（推荐，前后端由同一 Express 进程提供）
+# 仅当前后端不在同一域名时才填完整地址
+VITE_API_URL=
+VITE_TRACKING_API_URL=https://websites-admin.zxqconsulting.com/api/tracking
+VITE_TENANT_SLUG=zero
 ```
 
-### 后端 (.env)
+### 后端 (backend/.env)
 ```env
-PORT=3001
+PORT=3003
 DEEPSEEK_API_KEY=your_api_key_here
 ```
-
----
-
-## 🚀 部署指南
-
-### 前端部署 (Vercel)
-
-1. **连接GitHub**
-   ```bash
-   # 安装Vercel CLI
-   npm i -g vercel
-   
-   # 登录
-   vercel login
-   
-   # 部署
-   cd frontend
-   vercel --prod
-   ```
-
-2. **配置环境变量**
-   - 在Vercel项目设置中添加 `VITE_API_URL`
-
-3. **SPA路由配置** (vercel.json)
-   ```json
-   {
-     "framework": "vite",
-     "rewrites": [
-       { "source": "/(.*)", "destination": "/" }
-     ]
-   }
-   ```
-
-### 后端部署 (Railway)
-
-1. **部署命令**
-   ```bash
-   # 安装Railway CLI
-   npm i -g @railway/cli
-   
-   # 登录
-   railway login
-   
-   # 初始化
-   railway init
-   
-   # 部署
-   railway up
-   ```
-
-2. **环境变量**
-   - 在Railway项目设置中添加 `DEEPSEEK_API_KEY`
 
 ---
 
@@ -331,7 +320,7 @@ function getUserDateTime(userTime) {
 - 检查后端 `getUserDateTime` 函数
 
 ### 3. 聊天记录保存失败
-- 检查 Railway 日志
+- 检查后端日志（`/tmp/zero2.out.log`）
 - 确认 `messages` 数组格式正确
 
 ### 4. 部署后资源缓存

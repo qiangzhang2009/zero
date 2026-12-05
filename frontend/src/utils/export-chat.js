@@ -67,12 +67,26 @@ const SITE_URL = (import.meta.env && import.meta.env.VITE_SITE_URL) || 'https://
 
 /**
  * API 基址：与其它模块保持一致（config.js 的 getApiUrl）。
- * 生产环境为完整域名，开发环境走 Vite 代理的 /api。
+ * 生产环境为同源 /api，开发环境走 Vite 代理的 /api。
  */
 function getApiBase() {
   const envUrl = import.meta.env.VITE_API_URL
   if (!envUrl || envUrl === '/api') return getApiUrl()
   return envUrl.replace(/\/$/, '')
+}
+
+/**
+ * 导出文件的绝对下载地址。
+ * 微信内置浏览器需要绝对 URL 才能正常下载/预览，
+ * 同源部署时用当前页面的 origin 补全。
+ */
+function getExportOrigin() {
+  const base = getApiBase()
+  if (/^https?:\/\//.test(base)) return base.replace(/\/api$/, '')
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return window.location.origin
+  }
+  return SITE_URL
 }
 
 // ─── 消息高度测量 ────────────────────────────────────────────────────────────
@@ -500,7 +514,8 @@ export async function downloadImage(dataUrl, filename) {
   const json = await res.json()
   const { id, filename: serverFilename } = json.data
 
-  const imageUrl = `${apiBase}/export/image?id=${encodeURIComponent(id)}&filename=${encodeURIComponent(serverFilename)}`
+  const origin = getExportOrigin()
+  const imageUrl = `${origin}/api/export/image?id=${encodeURIComponent(id)}&filename=${encodeURIComponent(serverFilename)}`
   const previewUrl = `${imageUrl}&preview=1`
   const env = detectDownloadEnv()
 
@@ -526,7 +541,8 @@ export async function downloadText(content, filename) {
   const json = await res.json()
   const { id, filename: serverFilename } = json.data
 
-  const baseUrl = `${apiBase}/export/text?id=${encodeURIComponent(id)}&filename=${encodeURIComponent(serverFilename)}`
+  const origin = getExportOrigin()
+  const baseUrl = `${origin}/api/export/text?id=${encodeURIComponent(id)}&filename=${encodeURIComponent(serverFilename)}`
   const env = detectDownloadEnv()
 
   if (env.isWeChat && env.isAndroid) {

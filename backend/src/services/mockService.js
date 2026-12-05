@@ -158,7 +158,7 @@ const templates = {
 ## 🔧 启用真实 AI 回复
 
 请联系管理员：
-- 在 Vercel/Railway 后台更新 DEEPSEEK_API_KEY
+- 在后端服务的部署环境变量中更新 DEEPSEEK_API_KEY
 - 或在 backend/.env 文件中设置有效密钥
 
 ---
@@ -289,7 +289,7 @@ Hello! This is a **demo response**. The current AI service (DeepSeek) API key is
 ## 🔧 Enable Real AI Replies
 
 Contact administrator to:
-- Update DEEPSEEK_API_KEY in Vercel/Railway dashboard
+- Update DEEPSEEK_API_KEY in the backend deployment environment
 - Or set a valid key in backend/.env file
 
 ---
@@ -351,7 +351,7 @@ Contact administrator to:
 ## 🔧 実際のAI返答を有効化
 
 管理者に連絡：
-- Vercel/RailwayダッシュボードでDEEPSEEK_API_KEYを更新
+- バックエンドのデプロイ環境変数でDEEPSEEK_API_KEYを更新
 - または backend/.env に有効なキーを設定
 
 ---
@@ -413,7 +413,7 @@ Contact administrator to:
 ## 🔧 실제 AI 응답 활성화
 
 관리자에게 연락:
-- Vercel/Railway 대시보드에서 DEEPSEEK_API_KEY 업데이트
+- 백엔드 배포 환경 변수에서 DEEPSEEK_API_KEY 업데이트
 - 또는 backend/.env에 유효한 키 설정
 
 ---

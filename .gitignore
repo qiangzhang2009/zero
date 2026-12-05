@@ -7,6 +7,11 @@ node_modules/
 .env.local
 .env.*.local
 
+# Vercel CLI 生成的本地文件（含 OIDC token 与构建期环境快照，不应入库）
+.env.vercel
+.vercel/
+frontend/.vercel/
+
 # 构建输出
 dist/
 build/

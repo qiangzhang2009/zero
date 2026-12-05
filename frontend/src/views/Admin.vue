@@ -98,9 +98,8 @@ async function submitRecharge() {
   }
 }
 
-// API 地址 - 从环境变量读取
-const RENDER_API = getApiUrl()
-const ADMIN_API = RENDER_API
+// API 地址 - 从 config.js 读取（生产环境走同源 /api）
+const ADMIN_API = getApiUrl()
 
 // 微信 ID - 从环境变量读取
 import { getWechatId } from '../config'

@@ -742,7 +742,7 @@ function getAvailablePayments(userRegion, userLanguage) {
 | Cookie 同意横幅 | `frontend/src/components/CookieConsent.vue` | ✅ |
 
 ### 部署信息
-- **Vercel Frontend**: https://zero.zxqconsulting.com
-- **Build ID**: dpl_8FQqMz5zHiSTEBbhP2LEmVkUUBFK
-- **Railway Backend**: https://xizi-production.up.railway.app (端口 3003)
+- **生产站点**: https://zero.zxqconsulting.com（Cloudflare 隧道 → 本机 Express 3003）
+- **架构**: 前端静态资源与 `/api/*` 由同一个 Express 进程提供（同源部署）
+- **前端构建**: Vercel（项目 `zero2`，rootDirectory=frontend），产物同时构建到本机 `frontend/dist`
 - **Mock AI**: 当 DeepSeek API 不可用时自动启用，支持 zh-CN/en/ja/ko

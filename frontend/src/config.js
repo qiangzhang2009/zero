@@ -11,12 +11,10 @@ function getApiUrl() {
   if (import.meta.env.DEV) {
     return '/api'
   }
-  // 生产环境：优先用环境变量，否则用生产环境默认后端
-  if (!envUrl) {
-    console.warn('⚠️ VITE_API_URL 环境变量未配置，使用生产环境默认值')
-    return 'https://zero-backend-jrvz.onrender.com/api'
-  }
-  return envUrl
+  // 生产环境：走同源 /api。前端静态资源与 API 由同一个 Express 进程（经 Cloudflare
+  // 隧道）提供，同源请求免 CORS、无跨域预检，且后端改动无需重新构建前端即可生效。
+  // 仍可用 VITE_API_URL 覆盖（例如把前端部署到 CDN 而 API 在别处）。
+  return envUrl || '/api'
 }
 
 function getTrackingApiUrl() {
